@@ -13,6 +13,9 @@ import {
     sanitizeRoomId,
     sanitizeSessionId,
     sanitizeStroke,
+    sanitizeDisplayName,
+    sanitizePreviewId,
+    sanitizePreviewStroke,
 } from './security.js';
 
 const PORT = Number(process.env.PORT ?? 5174);
@@ -79,6 +82,8 @@ const socketLimiter = new SocketRateLimiter({
     start_round: { ratePerSec: 1, burst: 3 },
     cast_vote: { ratePerSec: 5, burst: 10 },
     draw: { ratePerSec: 120, burst: 240 },
+    draw_preview: { ratePerSec: 60, burst: 120 },
+    draw_partial: { ratePerSec: 60, burst: 120 },
     undo: { ratePerSec: 10, burst: 20 },
     redo: { ratePerSec: 10, burst: 20 },
     default: { ratePerSec: 20, burst: 40 },
@@ -99,22 +104,34 @@ function allowSocketEvent(socket: Socket, event: string): boolean {
     return false;
 }
 
-const ROOM_CAPACITY = 5;
-const ROUND_DURATION_MS = process.env.NODE_ENV === 'test' ? 1500 : 60_000;
-const RESULT_DISPLAY_MS = process.env.NODE_ENV === 'test' ? 500 : 5_000;
+const ROOM_CAPACITY = 8;
+function durationFromEnv(name: string, fallback: number): number {
+    const raw = Number(process.env[name]);
+    return Number.isFinite(raw) && raw > 0 && raw <= 24 * 60 * 60_000 ? raw : fallback;
+}
+const ROUND_DURATION_MS = durationFromEnv('ROUND_DURATION_MS', process.env.NODE_ENV === 'test' ? 1500 : 60_000);
+const RESULT_DISPLAY_MS = durationFromEnv('RESULT_DISPLAY_MS', process.env.NODE_ENV === 'test' ? 500 : 8_000);
 type RoomRole = 'left' | 'right' | 'judge';
 type RoundPhase = 'lobby' | 'drawing' | 'voting' | 'results';
 const PROMPTS = ['Bunny', 'Birthday Cake', 'Bear', 'Bird', 'Galaxy', 'Sunflower', 'A robot on holiday', 'A castle in the clouds'];
-const VOTING_DURATION_MS = process.env.NODE_ENV === 'test' ? 1000 : 15_000;
-const RECONNECT_MS = 60_000;
+const VOTING_DURATION_MS = durationFromEnv('VOTING_DURATION_MS', process.env.NODE_ENV === 'test' ? 1000 : 15_000);
+const RECONNECT_MS = durationFromEnv('RECONNECT_MS', 60_000);
 const identities = new Map<string, string>();
 const reservations = new Map<string, ReturnType<typeof setTimeout>>();
 type Vote = 'left' | 'right';
 
+interface RoomMember {
+    role: RoomRole;
+    displayName: string;
+    joinedAt: number;
+}
+
 interface RoomState {
     prompt: string | null;
     result: { winner: Vote | 'tie'; leftVotes: number; rightVotes: number; displayUntil: number } | null;
-    members: Map<string, RoomRole>;
+    members: Map<string, RoomMember>;
+    hostId: string | null;
+    nextMemberNumber: number;
     historyLeft: Stroke[];
     historyRight: Stroke[];
     indexLeft: number;
@@ -144,6 +161,8 @@ function createRoom(roomId = `game_${randomUUID()}`): [string, RoomState] {
         prompt: null,
         result: null,
         members: new Map(),
+        hostId: null,
+        nextMemberNumber: 1,
         historyLeft: [],
         historyRight: [],
         indexLeft: -1,
@@ -160,9 +179,48 @@ function createRoom(roomId = `game_${randomUUID()}`): [string, RoomState] {
 }
 
 function roleForRoom(room: RoomState): RoomRole {
-    if (![...room.members.values()].includes('left')) return 'left';
-    if (![...room.members.values()].includes('right')) return 'right';
+    const roles = [...room.members.values()].map((member) => member.role);
+    if (!roles.includes('left')) return 'left';
+    if (!roles.includes('right')) return 'right';
     return 'judge';
+}
+
+function connected(socketId: string): boolean {
+    return io.sockets.sockets.get(socketId)?.connected === true;
+}
+
+function connectedMembers(room: RoomState): Array<[string, RoomMember]> {
+    return [...room.members].filter(([socketId]) => connected(socketId));
+}
+
+function connectedRoleCount(room: RoomState, role: RoomRole): number {
+    return connectedMembers(room).filter(([, member]) => member.role === role).length;
+}
+
+function eligibleVoters(room: RoomState): number {
+    return connectedRoleCount(room, 'judge');
+}
+
+function transferHost(room: RoomState): boolean {
+    if (room.hostId && connected(room.hostId)) return false;
+    const replacement = connectedMembers(room)[0]?.[0] ?? null;
+    if (room.hostId === replacement) return false;
+    room.hostId = replacement;
+    return true;
+}
+
+/** Fill open artist seats with connected judges, in their stable join order. */
+function promoteJudges(room: RoomState): boolean {
+    if (room.phase !== 'lobby') return false;
+    let changed = false;
+    for (const side of ['left', 'right'] as const) {
+        if ([...room.members.values()].some((member) => member.role === side)) continue;
+        const judge = connectedMembers(room).find(([, member]) => member.role === 'judge');
+        if (!judge) continue;
+        judge[1].role = side;
+        changed = true;
+    }
+    return changed;
 }
 
 function clearRoundTimers(room: RoomState) {
@@ -176,6 +234,46 @@ function emitRoomState(roomId: string, room: RoomState) {
     io.to(roomId).emit('room_state', {
         left: { history: room.historyLeft, index: room.indexLeft },
         right: { history: room.historyRight, index: room.indexRight },
+    });
+}
+
+function roomSnapshot(roomId: string, room: RoomState) {
+    const participants = [...room.members].map(([id, member]) => ({
+        id,
+        displayName: member.displayName,
+        role: member.role,
+        connected: connected(id),
+        isHost: room.hostId === id,
+    }));
+    return {
+        roomId,
+        capacity: ROOM_CAPACITY,
+        memberCount: participants.length,
+        connectedCount: participants.filter((participant) => participant.connected).length,
+        hostId: room.hostId,
+        participants,
+    };
+}
+
+function emitLobbySnapshot(roomId: string, room: RoomState) {
+    const snapshot = roomSnapshot(roomId, room);
+    // lobby_state is a friendly alias for consumers that only care about seats.
+    io.to(roomId).emit('room_snapshot', snapshot);
+    io.to(roomId).emit('lobby_state', snapshot);
+    io.to(roomId).emit('room_members', snapshot);
+}
+
+function emitVoteStatus(roomId: string, room: RoomState) {
+    io.to(roomId).emit('vote_status', { votesCast: room.votes.size, eligibleVoters: eligibleVoters(room) });
+}
+
+function emitRoundStatus(roomId: string, room: RoomState) {
+    io.to(roomId).emit('round_status', {
+        phase: room.phase,
+        endsAt: room.roundEndsAt,
+        hasStarted: room.hasStarted,
+        prompt: room.prompt,
+        result: room.result,
     });
 }
 
@@ -210,12 +308,19 @@ function finishRound(roomId: string, room: RoomState) {
         room.indexRight = -1;
         io.to(roomId).emit('round_reset', { phase: room.phase });
         emitRoomState(roomId, room);
+        emitRoundStatus(roomId, room);
+        emitLobbySnapshot(roomId, room);
     }, RESULT_DISPLAY_MS);
 }
 
-function startRound(roomId: string, room: RoomState) {
-    const roles = new Set([...room.members].filter(([id]) => io.sockets.sockets.get(id)?.connected).map(([, role]) => role));
-    if (room.phase !== 'lobby' || !roles.has('left') || !roles.has('right')) return false;
+type StartError = 'not_in_lobby' | 'need_artists' | 'need_judge';
+
+function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false; code: StartError } {
+    if (room.phase !== 'lobby') return { ok: false, code: 'not_in_lobby' };
+    if (connectedRoleCount(room, 'left') !== 1 || connectedRoleCount(room, 'right') !== 1) {
+        return { ok: false, code: 'need_artists' };
+    }
+    if (eligibleVoters(room) < 1) return { ok: false, code: 'need_judge' };
 
     clearRoundTimers(room);
     room.phase = 'drawing';
@@ -241,58 +346,150 @@ function startRound(roomId: string, room: RoomState) {
         io.to(roomId).emit('round_status', { phase: room.phase, endsAt: room.roundEndsAt, prompt: room.prompt, result: null });
         room.endTimer = setTimeout(() => finishRound(roomId, room), VOTING_DURATION_MS);
     }, ROUND_DURATION_MS);
-    return true;
+    return { ok: true };
 }
 
-async function removeSocketFromRoom(socket: Socket) {
+function cancelRound(roomId: string, room: RoomState, reason: 'artist_disconnected' | 'artist_left', emitSnapshot = true) {
+    if (room.phase !== 'drawing' && room.phase !== 'voting') return;
+    clearRoundTimers(room);
+    room.phase = 'lobby';
+    room.prompt = null;
+    room.result = null;
+    room.roundEndsAt = null;
+    room.votes.clear();
+    room.historyLeft = [];
+    room.historyRight = [];
+    room.indexLeft = -1;
+    room.indexRight = -1;
+    io.to(roomId).emit('round_cancelled', { reason, phase: room.phase });
+    io.to(roomId).emit('round_reset', { phase: room.phase, reason });
+    emitRoomState(roomId, room);
+    emitRoundStatus(roomId, room);
+    emitVoteStatus(roomId, room);
+    if (emitSnapshot) emitLobbySnapshot(roomId, room);
+}
+
+async function removeSocketFromRoom(socket: Socket, reason: 'artist_left' | 'artist_disconnected' = 'artist_left') {
     const roomId = socketRooms.get(socket.id);
     if (!roomId) return;
 
     socketRooms.delete(socket.id);
     await socket.leave(roomId);
+    removeMember(roomId, socket.id, reason);
+}
+
+function removeMember(roomId: string, socketId: string, reason: 'artist_left' | 'artist_disconnected') {
     const room = rooms.get(roomId);
     if (!room) return;
+    const member = room.members.get(socketId);
+    if (!member) return;
 
-    room.members.delete(socket.id);
+    room.members.delete(socketId);
+    room.votes.delete(socketId);
+    socketRooms.delete(socketId);
+    if (room.hostId === socketId) room.hostId = null;
+    if (member.role === 'left' || member.role === 'right') cancelRound(roomId, room, reason, false);
+    transferHost(room);
+    promoteJudges(room);
     if (room.members.size === 0) {
         clearRoundTimers(room);
         rooms.delete(roomId);
+        return;
     }
+    emitVoteStatus(roomId, room);
+    emitLobbySnapshot(roomId, room);
 }
 
-async function admit(socket: Socket, roomId: string) {
+function handleDisconnect(roomId: string, socketId: string) {
+    const room = rooms.get(roomId);
+    const member = room?.members.get(socketId);
+    if (!room || !member) return;
+
+    const artist = member.role === 'left' || member.role === 'right';
+    const vacatedRole = member.role;
+    if (artist) cancelRound(roomId, room, 'artist_disconnected', false);
+    // In the lobby an offline artist seat may be filled immediately, but the
+    // disconnected member stays in the room for the reconnect grace period.
+    if (room.phase === 'lobby' && artist) {
+        const replacement = connectedMembers(room).find(([, candidate]) => candidate.role === 'judge');
+        if (replacement) {
+            member.role = 'judge';
+            replacement[1].role = vacatedRole;
+        }
+        promoteJudges(room);
+    }
+    transferHost(room);
+    emitVoteStatus(roomId, room);
+    emitLobbySnapshot(roomId, room);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+    return typeof value === 'object' && value !== null ? value as Record<string, unknown> : null;
+}
+
+function requestedDisplayName(socket: Socket, data?: unknown): string | null {
+    const payload = asRecord(data);
+    const auth = asRecord(socket.handshake.auth);
+    return sanitizeDisplayName(payload?.displayName ?? payload?.name ?? auth?.displayName ?? auth?.name);
+}
+
+async function admit(socket: Socket, roomId: string, displayName: string | null) {
     const room = rooms.get(roomId) ?? createRoom(roomId)[1];
     const token = sanitizeSessionId(socket.handshake.auth?.sessionId);
     const previousId = token ? identities.get(token) : undefined;
+    const previousRoomId = previousId ? socketRooms.get(previousId) : undefined;
+    if (previousId && previousId !== socket.id && reservations.has(previousId) && previousRoomId && previousRoomId !== roomId) {
+        clearTimeout(reservations.get(previousId));
+        reservations.delete(previousId);
+        removeMember(previousRoomId, previousId, 'artist_left');
+    }
     if (previousId && previousId !== socket.id && reservations.has(previousId) && socketRooms.get(previousId) === roomId) {
-        const previousRole = room.members.get(previousId);
+        const previousMember = room.members.get(previousId);
         clearTimeout(reservations.get(previousId));
         reservations.delete(previousId);
         socketRooms.delete(previousId);
         room.members.delete(previousId);
-        if (previousRole) room.members.set(socket.id, previousRole);
+        if (previousMember) {
+            room.members.set(socket.id, {
+                ...previousMember,
+                displayName: displayName ?? previousMember.displayName,
+            });
+            if (room.hostId === previousId) room.hostId = socket.id;
+        }
         const vote = room.votes.get(previousId);
         room.votes.delete(previousId);
         if (vote) room.votes.set(socket.id, vote);
         socketRooms.set(socket.id, roomId);
         await socket.join(roomId);
+        transferHost(room);
     }
     if (previousId && previousId !== socket.id && io.sockets.sockets.get(previousId)?.connected) {
         return { ok: false as const, code: 'session_in_use' };
     }
     if (token) identities.set(token, socket.id);
-    const existingRole = room.members.get(socket.id);
-    if (existingRole) return { ok: true as const, roomId, role: existingRole, room };
+    const existingMember = room.members.get(socket.id);
+    if (existingMember) {
+        if (displayName) existingMember.displayName = displayName;
+        transferHost(room);
+        return { ok: true as const, roomId, role: existingMember.role, room };
+    }
     if (room.members.size >= ROOM_CAPACITY) return { ok: false as const, code: 'room_full' };
 
     await removeSocketFromRoom(socket);
     const role = roleForRoom(room);
-    room.members.set(socket.id, role); // Reserve before yielding to the adapter.
+    room.members.set(socket.id, {
+        role,
+        displayName: displayName ?? `Player ${room.nextMemberNumber++}`,
+        joinedAt: Date.now(),
+    }); // Reserve before yielding to the adapter.
+    if (!room.hostId) room.hostId = socket.id;
     socketRooms.set(socket.id, roomId);
     try {
         await socket.join(roomId);
+        transferHost(room);
     } catch (error) {
         room.members.delete(socket.id);
+        if (room.hostId === socket.id) room.hostId = null;
         socketRooms.delete(socket.id);
         if (room.members.size === 0) {
             clearRoundTimers(room);
@@ -304,7 +501,15 @@ async function admit(socket: Socket, roomId: string) {
 }
 
 function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: RoomState) {
-    socket.emit('room_assigned', { roomId, role, capacity: ROOM_CAPACITY, memberCount: room.members.size });
+    socket.emit('room_assigned', {
+        roomId,
+        role,
+        capacity: ROOM_CAPACITY,
+        memberCount: room.members.size,
+        hostId: room.hostId,
+        isHost: room.hostId === socket.id,
+        displayName: room.members.get(socket.id)?.displayName,
+    });
     if (role === 'judge') socket.emit('judge_assigned');
     else socket.emit('player_side_assigned', role);
     socket.emit('room_state', {
@@ -321,16 +526,19 @@ function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: Ro
     });
     socket.emit('vote_status', {
         votesCast: room.votes.size,
-        eligibleVoters: [...room.members.values()].filter((memberRole) => memberRole === 'judge').length,
+        eligibleVoters: eligibleVoters(room),
     });
+    socket.emit('room_snapshot', roomSnapshot(roomId, room));
+    socket.emit('lobby_state', roomSnapshot(roomId, room));
 }
 
 io.on('connection', (socket) => {
     console.log(`User connected: ${socket.id}`)
 
-    socket.on('join_room', async (roomId: unknown) => {
+    socket.on('join_room', async (data: unknown) => {
         if (!allowSocketEvent(socket, 'join_room')) return;
-        const cleanRoomId = sanitizeRoomId(roomId);
+        const payload = asRecord(data);
+        const cleanRoomId = sanitizeRoomId(typeof data === 'string' ? data : payload?.roomId ?? payload?.room);
         if (!cleanRoomId) {
             logSecurityEvent({
                 event: 'invalid_input',
@@ -341,17 +549,17 @@ io.on('connection', (socket) => {
             return;
         }
         await withAdmissionLock(async () => {
-            const result = await admit(socket, cleanRoomId);
+            const result = await admit(socket, cleanRoomId, requestedDisplayName(socket, data));
             if (!result.ok) {
                 socket.emit('room_join_error', { code: result.code, roomId: cleanRoomId });
                 return;
             }
             emitAssignment(socket, result.roomId, result.role, result.room);
-            if (!result.room.hasStarted) startRound(result.roomId, result.room);
+            emitLobbySnapshot(result.roomId, result.room);
         });
     });
 
-    socket.on('find_match', async () => {
+    socket.on('find_match', async (data?: unknown) => {
         if (!allowSocketEvent(socket, 'find_match')) return;
         await withAdmissionLock(async () => {
             // Descending count deliberately fills 4/5 before 3/5, etc.
@@ -359,10 +567,10 @@ io.on('connection', (socket) => {
                 .filter(([, room]) => room.members.size < ROOM_CAPACITY)
                 .sort(([, a], [, b]) => b.members.size - a.members.size)[0];
             const roomId = candidate?.[0] ?? createRoom()[0];
-            const result = await admit(socket, roomId);
+            const result = await admit(socket, roomId, requestedDisplayName(socket, data));
             if (result.ok) {
                 emitAssignment(socket, result.roomId, result.role, result.room);
-                if (!result.room.hasStarted) startRound(result.roomId, result.room);
+                emitLobbySnapshot(result.roomId, result.room);
             }
         });
     });
@@ -373,10 +581,29 @@ io.on('connection', (socket) => {
         if (!cleanRoomId) return;
         await withAdmissionLock(() => {
             const room = rooms.get(cleanRoomId);
-            const role = room?.members.get(socket.id);
-            if (!room || (role !== 'left' && role !== 'right')) return;
-            startRound(cleanRoomId, room);
+            const member = room?.members.get(socket.id);
+            if (!room || !member || room.hostId !== socket.id) {
+                socket.emit('round_start_error', { code: 'not_host' });
+                return;
+            }
+            const result = startRound(cleanRoomId, room);
+            if (!result.ok) socket.emit('round_start_error', result);
         });
+    });
+
+    socket.on('set_display_name', (data: unknown) => {
+        if (!allowSocketEvent(socket, 'set_display_name')) return;
+        const payload = asRecord(data);
+        const roomId = sanitizeRoomId(payload?.room ?? payload?.roomId ?? socketRooms.get(socket.id));
+        const name = sanitizeDisplayName(payload?.displayName ?? payload?.name);
+        const room = roomId ? rooms.get(roomId) : undefined;
+        const member = room?.members.get(socket.id);
+        if (!roomId || !room || !member || !name) {
+            socket.emit('display_name_error', { code: 'invalid_name_or_room' });
+            return;
+        }
+        member.displayName = name;
+        emitLobbySnapshot(roomId, room);
     });
 
     socket.on('cast_vote', (data: { room: string; vote: Vote }) => {
@@ -385,12 +612,12 @@ io.on('connection', (socket) => {
         if (!cleanRoomId) return;
         const room = rooms.get(cleanRoomId);
         if (!room || room.phase !== 'voting' || room.roundEndsAt === null || Date.now() >= room.roundEndsAt) return;
-        if (room.members.get(socket.id) !== 'judge') return;
+        if (room.members.get(socket.id)?.role !== 'judge' || !connected(socket.id)) return;
         if (data.vote !== 'left' && data.vote !== 'right') return;
 
         room.votes.set(socket.id, data.vote); // One current vote per judge; subsequent votes replace it.
         const votesCast = room.votes.size;
-        io.to(cleanRoomId).emit('vote_status', { votesCast, eligibleVoters: [...room.members.values()].filter((role) => role === 'judge').length });
+        io.to(cleanRoomId).emit('vote_status', { votesCast, eligibleVoters: eligibleVoters(room) });
     });
 
     socket.on('draw', (data: { room: string; drawStroke: Stroke; side: 'left' | 'right' }) => {
@@ -411,7 +638,7 @@ io.on('connection', (socket) => {
         const roomState = rooms.get(cleanRoomId);
         if (!roomState) return;
         if (roomState.phase !== 'drawing' || roomState.roundEndsAt === null || Date.now() >= roomState.roundEndsAt) return;
-        const role = roomState.members.get(socket.id);
+        const role = roomState.members.get(socket.id)?.role;
         if (role !== data.side) return;
 
         if (roomState.historyLeft.length + roomState.historyRight.length >= 2000) return;
@@ -436,6 +663,42 @@ io.on('connection', (socket) => {
         });
     });
 
+    const relayPreview = (eventName: 'draw_preview' | 'draw_partial', data: unknown) => {
+        if (!allowSocketEvent(socket, eventName)) return;
+        const payload = asRecord(data);
+        const roomId = sanitizeRoomId(payload?.room ?? payload?.roomId);
+        const side = payload?.side;
+        const stroke = sanitizePreviewStroke(payload?.stroke ?? payload?.drawStroke ?? payload?.preview);
+        const strokeId = sanitizePreviewId(payload?.strokeId ?? payload?.previewId);
+        if (!roomId || (side !== 'left' && side !== 'right') || !stroke) return;
+        const room = rooms.get(roomId);
+        if (!room || room.phase !== 'drawing' || room.roundEndsAt === null || Date.now() >= room.roundEndsAt) return;
+        if (room.members.get(socket.id)?.role !== side) return;
+        socket.to(roomId).emit('opponent_draw_preview', { side, stroke, strokeId });
+    };
+
+    // draw_partial is accepted as an early-client alias; preview is canonical.
+    socket.on('draw_preview', (data: unknown) => relayPreview('draw_preview', data));
+    socket.on('draw_partial', (data: unknown) => relayPreview('draw_partial', data));
+
+    const relayPreviewTerminal = (kind: 'end' | 'cancel', data: unknown) => {
+        if (!allowSocketEvent(socket, `draw_preview_${kind}`)) return;
+        const payload = asRecord(data);
+        const roomId = sanitizeRoomId(payload?.room ?? payload?.roomId);
+        const side = payload?.side;
+        const strokeId = sanitizePreviewId(payload?.strokeId ?? payload?.previewId);
+        if (!roomId || (side !== 'left' && side !== 'right')) return;
+        const room = rooms.get(roomId);
+        if (!room || room.phase !== 'drawing' || room.roundEndsAt === null || Date.now() >= room.roundEndsAt) return;
+        if (room.members.get(socket.id)?.role !== side) return;
+        socket.to(roomId).emit(`opponent_draw_preview_${kind}`, { side, strokeId });
+    };
+
+    socket.on('draw_preview_end', (data: unknown) => relayPreviewTerminal('end', data));
+    socket.on('draw_preview_cancel', (data: unknown) => relayPreviewTerminal('cancel', data));
+    socket.on('draw_partial_end', (data: unknown) => relayPreviewTerminal('end', data));
+    socket.on('draw_partial_cancel', (data: unknown) => relayPreviewTerminal('cancel', data));
+
     socket.on('redo', (data: { room: string }) => {
         if (!allowSocketEvent(socket, 'redo')) return;
         const cleanRoomId = sanitizeRoomId(data?.room);
@@ -444,7 +707,7 @@ io.on('connection', (socket) => {
         if (!roomState) return;
         if (roomState.phase !== 'drawing' || roomState.roundEndsAt === null || Date.now() >= roomState.roundEndsAt) return;
 
-        const side = roomState.members.get(socket.id);
+        const side = roomState.members.get(socket.id)?.role;
         if (side !== 'left' && side !== 'right') return;
 
         if (side === 'left') {
@@ -469,7 +732,7 @@ io.on('connection', (socket) => {
         if (!roomState) return;
         if (roomState.phase !== 'drawing' || roomState.roundEndsAt === null || Date.now() >= roomState.roundEndsAt) return;
 
-        const side = roomState.members.get(socket.id);
+        const side = roomState.members.get(socket.id)?.role;
         if (side !== 'left' && side !== 'right') return;
 
         if (side === 'left') {
@@ -486,9 +749,24 @@ io.on('connection', (socket) => {
         });
     });
 
+    socket.on('leave_room', () => {
+        if (!allowSocketEvent(socket, 'leave_room')) return;
+        void withAdmissionLock(async () => {
+            const token = sanitizeSessionId(socket.handshake.auth?.sessionId);
+            if (reservations.has(socket.id)) {
+                clearTimeout(reservations.get(socket.id));
+                reservations.delete(socket.id);
+            }
+            await removeSocketFromRoom(socket, 'artist_left');
+            if (token && identities.get(token) === socket.id) identities.delete(token);
+        });
+    });
+
     socket.on('disconnect', () => {
-        console.log(`User ${socket.id} disconnected.`)
+        console.log(`User ${socket.id} disconnected.`);
         socketLimiter.clear(socket.id);
+        const roomId = socketRooms.get(socket.id);
+        if (roomId) handleDisconnect(roomId, socket.id);
         reservations.set(socket.id, setTimeout(() => {
             void withAdmissionLock(async () => {
                 reservations.delete(socket.id);

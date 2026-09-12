@@ -28,12 +28,37 @@ export function sanitizeSessionId(value: unknown): string | null {
 
 /** Room ids are server-generated UUIDs or short user codes; keep them tight. */
 const ROOM_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const PREVIEW_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+function isControlCharacter(character: string): boolean {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint <= 0x1F || (codePoint >= 0x7F && codePoint <= 0x9F);
+}
 
 export function sanitizeRoomId(value: unknown): string | null {
     if (typeof value !== 'string') return null;
     const trimmed = value.trim();
     if (!ROOM_ID_RE.test(trimmed)) return null;
     return trimmed;
+}
+
+/**
+ * Display names are deliberately kept separate from opaque session ids.  They
+ * are short, printable labels only; this prevents control characters from
+ * breaking lobby UI while still allowing international names and emoji.
+ */
+export function sanitizeDisplayName(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    const name = Array.from(value.normalize('NFKC')).filter((character) => !isControlCharacter(character)).join('').replace(/\s+/g, ' ').trim();
+    const length = Array.from(name).length;
+    return length >= 1 && length <= 24 ? name : null;
+}
+
+/** Opaque identifier used to associate non-persisted preview segments. */
+export function sanitizePreviewId(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    const id = value.trim();
+    return PREVIEW_ID_RE.test(id) ? id : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -73,6 +98,17 @@ export function sanitizeStroke(value: unknown): Stroke | null {
     }
 
     return { type: s.type, colour: s.colour, width: s.width, points };
+}
+
+/**
+ * A live preview has the same safe drawing primitives as a committed stroke,
+ * but a much smaller point cap. Preview data is relayed only and never stored
+ * in room history.
+ */
+export function sanitizePreviewStroke(value: unknown): Stroke | null {
+    const stroke = sanitizeStroke(value);
+    if (!stroke || stroke.points.length > 128) return null;
+    return stroke;
 }
 
 // ---------------------------------------------------------------------------

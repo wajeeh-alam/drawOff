@@ -12,4 +12,18 @@ assert.ok(calls.some(call => call[0] === 'clearRect'));
 assert.ok(calls.some(call => call[0] === 'arc'));
 assert.ok(calls.some(call => call[0] === 'globalCompositeOperation' && call[1] === 'destination-out'));
 assert.deepEqual(calls.at(-1), ['globalCompositeOperation', 'source-over']);
-console.log('PASS: consistent mobile/desktop coordinates, bounds, tap dots, eraser reset');
+
+const historyCalls = [];
+const historyContext = new Proxy({}, { get: (_, name) => (...args) => historyCalls.push([name, ...args]), set: (target, name, value) => { historyCalls.push([name, value]); target[name] = value; return true; } });
+const history = [
+  { type: 'brush', colour: '#123456', width: 4, points: [{ x: 1, y: 2 }, { x: 3, y: 4 }] },
+  { type: 'eraser', colour: '#000000', width: 8, points: [{ x: 5, y: 6 }] },
+];
+redrawCanvas({ width: 1000, height: 750, getContext: () => historyContext }, history, 0);
+assert.equal(historyCalls.filter(call => call[0] === 'beginPath').length, 1, 'future strokes are excluded by the history index');
+assert.ok(historyCalls.some(call => call[0] === 'lineTo' && call[1] === 3 && call[2] === 4));
+assert.equal(historyCalls.some(call => call[0] === 'destination-out'), false);
+assert.deepEqual(history[0].points, [{ x: 1, y: 2 }, { x: 3, y: 4 }], 'redraw does not mutate stored history');
+
+assert.doesNotThrow(() => redrawCanvas({ width: 1000, height: 750, getContext: () => null }, history, 1));
+console.log('PASS: consistent mobile/desktop coordinates, bounds, history replay, tap dots, eraser reset');
