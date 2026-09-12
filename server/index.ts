@@ -115,7 +115,12 @@ type RoomRole = 'left' | 'right' | 'judge';
 type RoundPhase = 'lobby' | 'drawing' | 'voting' | 'results';
 type RoomSource = 'matchmaking' | 'explicit';
 type RoomVisibility = 'public' | 'private';
-const PROMPTS = ['Bunny', 'Birthday Cake', 'Bear', 'Bird', 'Galaxy', 'Sunflower', 'A robot on holiday', 'A castle in the clouds'];
+const PROMPTS = [
+    'Bunny', 'Birthday Cake', 'Bear', 'Bird', 'Galaxy', 'Sunflower', 'A robot on holiday', 'A castle in the clouds',
+    'A lighthouse by the sea', 'A cozy treehouse', 'A puppy with a balloon', 'A rainbow over a meadow',
+    'A penguin with a backpack', 'A rocket headed to the moon', 'A dragon guarding a garden', 'A tiny boat on a pond',
+    'A picnic under a big tree', 'A friendly space station', 'A snowman in a scarf', 'A hot-air balloon parade',
+];
 const VOTING_DURATION_MS = durationFromEnv('VOTING_DURATION_MS', process.env.NODE_ENV === 'test' ? 1000 : 15_000);
 const RECONNECT_MS = durationFromEnv('RECONNECT_MS', 60_000);
 const identities = new Map<string, string>();
@@ -132,6 +137,7 @@ interface RoomMember {
 
 interface RoomState {
     prompt: string | null;
+    lastPromptIndex: number | null;
     result: {
         winner: Vote | 'tie'; leftVotes: number; rightVotes: number; displayUntil: number;
         roundNumber?: number; leftArtist?: { playerId: string; displayName: string } | null;
@@ -187,6 +193,7 @@ function createRoom(roomId: string | undefined = undefined, source: RoomSource =
     const finalRoomId = roomId ?? (source === 'matchmaking' ? nextMatchmakingRoomId() : `game_${randomUUID()}`);
     const room: RoomState = {
         prompt: null,
+        lastPromptIndex: null,
         result: null,
         members: new Map(),
         rotationQueue: [],
@@ -232,6 +239,14 @@ function connectedRoleCount(room: RoomState, role: RoomRole): number {
 
 function eligibleVoters(room: RoomState): number {
     return connectedRoleCount(room, 'judge');
+}
+
+function nextPrompt(room: RoomState): string {
+    const previous = room.lastPromptIndex;
+    const offset = previous === null ? randomInt(PROMPTS.length) : randomInt(PROMPTS.length - 1);
+    const index = previous === null || offset >= previous ? offset + (previous === null ? 0 : 1) : offset;
+    room.lastPromptIndex = index;
+    return PROMPTS[index]!;
 }
 
 function transferHost(room: RoomState): boolean {
@@ -288,6 +303,7 @@ function emitRoleAssignments(roomId: string, room: RoomState, changedMembers: Se
         const socket = io.sockets.sockets.get(socketId);
         if (member && socket?.connected) emitAssignment(socket, roomId, member.role, room);
     }
+    emitVoteStatus(roomId, room);
 }
 
 function scoreSnapshot(room: RoomState) {
@@ -362,8 +378,16 @@ function emitLobbySnapshot(roomId: string, room: RoomState) {
     io.to(roomId).emit('room_members', snapshot);
 }
 
+function voteStatus(room: RoomState) {
+    const connectedVotes = [...room.votes].filter(([socketId]) => {
+        const member = room.members.get(socketId);
+        return member?.role === 'judge' && connected(socketId);
+    }).length;
+    return { votesCast: room.votes.size, connectedVotes, eligibleVoters: eligibleVoters(room) };
+}
+
 function emitVoteStatus(roomId: string, room: RoomState) {
-    io.to(roomId).emit('vote_status', { votesCast: room.votes.size, eligibleVoters: eligibleVoters(room) });
+    io.to(roomId).emit('vote_status', voteStatus(room));
 }
 
 function emitRoundStatus(roomId: string, room: RoomState) {
@@ -416,6 +440,7 @@ function finishRound(roomId: string, room: RoomState) {
         room.result = null;
         room.roundEndsAt = null;
         room.votes.clear();
+        emitVoteStatus(roomId, room);
         room.historyLeft = [];
         room.historyRight = [];
         room.indexLeft = -1;
@@ -444,10 +469,11 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     clearRoundTimers(room);
     room.phase = 'drawing';
     room.roundNumber += 1;
-    room.prompt = PROMPTS[Math.floor(Math.random() * PROMPTS.length)]!;
+    room.prompt = nextPrompt(room);
     room.result = null;
     room.hasStarted = true;
     room.votes.clear();
+    emitVoteStatus(roomId, room);
     room.historyLeft = [];
     room.historyRight = [];
     room.indexLeft = -1;
@@ -681,10 +707,7 @@ function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: Ro
         roundNumber: room.roundNumber,
         scores: scoreSnapshot(room),
     });
-    socket.emit('vote_status', {
-        votesCast: room.votes.size,
-        eligibleVoters: eligibleVoters(room),
-    });
+    socket.emit('vote_status', voteStatus(room));
     socket.emit('room_snapshot', roomSnapshot(roomId, room));
     socket.emit('lobby_state', roomSnapshot(roomId, room));
 }
@@ -773,8 +796,7 @@ io.on('connection', (socket) => {
         if (data.vote !== 'left' && data.vote !== 'right') return;
 
         room.votes.set(socket.id, data.vote); // One current vote per judge; subsequent votes replace it.
-        const votesCast = room.votes.size;
-        io.to(cleanRoomId).emit('vote_status', { votesCast, eligibleVoters: eligibleVoters(room) });
+        emitVoteStatus(cleanRoomId, room);
     });
 
     socket.on('draw', (data: { room: string; drawStroke: Stroke; side: 'left' | 'right' }) => {

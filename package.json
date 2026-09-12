@@ -10,7 +10,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node tests/canvas.mjs && node tests/multiplayer.mjs"
+    "test": "node tests/canvas.mjs && node tests/multiplayer.mjs && node tests/multiplayer-retained-vote.mjs && node tests/multiplayer-expiry.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.17.4",
