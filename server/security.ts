@@ -67,6 +67,7 @@ export function sanitizePreviewId(value: unknown): string | null {
 
 // Bound the shape of a stroke so a malicious client cannot exhaust memory.
 const MAX_POINTS_PER_STROKE = 5_000;
+export const MAX_PREVIEW_POINTS = 128;
 const MAX_STROKE_WIDTH = 200;
 const COLOUR_RE = /^#?[0-9A-Za-z(),.\s%]{1,32}$/; // hex / rgb() / named colours
 
@@ -106,9 +107,24 @@ export function sanitizeStroke(value: unknown): Stroke | null {
  * in room history.
  */
 export function sanitizePreviewStroke(value: unknown): Stroke | null {
-    const stroke = sanitizeStroke(value);
-    if (!stroke || stroke.points.length > 128) return null;
-    return stroke;
+    if (typeof value !== 'object' || value === null) return null;
+    const stroke = value as Record<string, unknown>;
+    // Check the smaller preview bound before walking or copying a client array.
+    // Long strokes are sent as multiple independently-valid delta segments.
+    if (!Array.isArray(stroke.points) || stroke.points.length === 0 || stroke.points.length > MAX_PREVIEW_POINTS) return null;
+    if (stroke.type !== 'brush' && stroke.type !== 'eraser') return null;
+    if (typeof stroke.colour !== 'string' || !COLOUR_RE.test(stroke.colour)) return null;
+    if (!isFiniteNumber(stroke.width) || stroke.width <= 0 || stroke.width > MAX_STROKE_WIDTH) return null;
+
+    const points: Array<{ x: number; y: number }> = [];
+    for (const point of stroke.points) {
+        if (typeof point !== 'object' || point === null) return null;
+        const candidate = point as Record<string, unknown>;
+        if (!isFiniteNumber(candidate.x) || !isFiniteNumber(candidate.y)) return null;
+        if (candidate.x < 0 || candidate.x > 1000 || candidate.y < 0 || candidate.y > 750) return null;
+        points.push({ x: candidate.x, y: candidate.y });
+    }
+    return { type: stroke.type, colour: stroke.colour, width: stroke.width, points };
 }
 
 // ---------------------------------------------------------------------------

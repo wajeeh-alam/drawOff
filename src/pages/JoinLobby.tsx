@@ -1,9 +1,9 @@
 import { useEffect, useId, useState, type FormEvent, type JSX } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { normaliseRoomId } from '../utils/roomCode';
+import { isValidRoomCode, normaliseRoomId } from '../utils/roomCode';
 
 const NAME_KEY = 'drawoff-display-name';
-function cleanCode(value: string) { return value.trim().replace(/^game_/i, '').replace(/[^a-z0-9]/gi, '').toUpperCase(); }
+function cleanCode(value: string) { return value.replace(/\s+/g, ' '); }
 
 export default function JoinLobby(): JSX.Element {
     const navigate = useNavigate();
@@ -17,9 +17,9 @@ export default function JoinLobby(): JSX.Element {
     const joinRoom = (event: FormEvent) => {
         event.preventDefault();
         const name = displayName.trim().replace(/\s+/g, ' ');
-        const code = cleanCode(roomCode);
+        const code = roomCode;
         if (name.length < 2 || name.length > 24) return setError('Choose a display name between 2 and 24 characters.');
-        if (code.length < 4 || code.length > 59) return setError('Enter a valid room code (at least 4 letters or numbers).');
+        if (!isValidRoomCode(code)) return setError('Enter a valid room code using letters, numbers, dashes, or underscores.');
         localStorage.setItem(NAME_KEY, name);
         sessionStorage.removeItem('drawoff-room');
         navigate(`/game/${normaliseRoomId(code)}`);

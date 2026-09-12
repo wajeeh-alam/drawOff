@@ -113,6 +113,8 @@ const ROUND_DURATION_MS = durationFromEnv('ROUND_DURATION_MS', process.env.NODE_
 const RESULT_DISPLAY_MS = durationFromEnv('RESULT_DISPLAY_MS', process.env.NODE_ENV === 'test' ? 500 : 8_000);
 type RoomRole = 'left' | 'right' | 'judge';
 type RoundPhase = 'lobby' | 'drawing' | 'voting' | 'results';
+type RoomSource = 'matchmaking' | 'explicit';
+type RoomVisibility = 'public' | 'private';
 const PROMPTS = ['Bunny', 'Birthday Cake', 'Bear', 'Bird', 'Galaxy', 'Sunflower', 'A robot on holiday', 'A castle in the clouds'];
 const VOTING_DURATION_MS = durationFromEnv('VOTING_DURATION_MS', process.env.NODE_ENV === 'test' ? 1000 : 15_000);
 const RECONNECT_MS = durationFromEnv('RECONNECT_MS', 60_000);
@@ -132,6 +134,8 @@ interface RoomState {
     members: Map<string, RoomMember>;
     hostId: string | null;
     nextMemberNumber: number;
+    source: RoomSource;
+    visibility: RoomVisibility;
     historyLeft: Stroke[];
     historyRight: Stroke[];
     indexLeft: number;
@@ -156,13 +160,15 @@ function withAdmissionLock<T>(operation: () => Promise<T> | T): Promise<T> {
     return result;
 }
 
-function createRoom(roomId = `game_${randomUUID()}`): [string, RoomState] {
+function createRoom(roomId = `game_${randomUUID()}`, source: RoomSource = 'explicit'): [string, RoomState] {
     const room: RoomState = {
         prompt: null,
         result: null,
         members: new Map(),
         hostId: null,
         nextMemberNumber: 1,
+        source,
+        visibility: source === 'matchmaking' ? 'public' : 'private',
         historyLeft: [],
         historyRight: [],
         indexLeft: -1,
@@ -248,6 +254,8 @@ function roomSnapshot(roomId: string, room: RoomState) {
     return {
         roomId,
         capacity: ROOM_CAPACITY,
+        source: room.source,
+        visibility: room.visibility,
         memberCount: participants.length,
         connectedCount: participants.filter((participant) => participant.connected).length,
         hostId: room.hostId,
@@ -306,6 +314,9 @@ function finishRound(roomId: string, room: RoomState) {
         room.historyRight = [];
         room.indexLeft = -1;
         room.indexRight = -1;
+        // Artists who left during results release their seats only when the
+        // reveal finishes, so the roster changes together with the lobby UI.
+        promoteJudges(room);
         io.to(roomId).emit('round_reset', { phase: room.phase });
         emitRoomState(roomId, room);
         emitRoundStatus(roomId, room);
@@ -408,6 +419,11 @@ function handleDisconnect(roomId: string, socketId: string) {
     const artist = member.role === 'left' || member.role === 'right';
     const vacatedRole = member.role;
     if (artist) cancelRound(roomId, room, 'artist_disconnected', false);
+    if (artist && room.phase === 'results') {
+        // Keep the reconnect reservation but release the artist seat. A
+        // connected judge will fill it when results return to the lobby.
+        member.role = 'judge';
+    }
     // In the lobby an offline artist seat may be filled immediately, but the
     // disconnected member stays in the room for the reconnect grace period.
     if (room.phase === 'lobby' && artist) {
@@ -509,6 +525,8 @@ function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: Ro
         hostId: room.hostId,
         isHost: room.hostId === socket.id,
         displayName: room.members.get(socket.id)?.displayName,
+        source: room.source,
+        visibility: room.visibility,
     });
     if (role === 'judge') socket.emit('judge_assigned');
     else socket.emit('player_side_assigned', role);
@@ -564,9 +582,9 @@ io.on('connection', (socket) => {
         await withAdmissionLock(async () => {
             // Descending count deliberately fills 4/5 before 3/5, etc.
             const candidate = [...rooms.entries()]
-                .filter(([, room]) => room.members.size < ROOM_CAPACITY)
+                .filter(([, room]) => room.visibility === 'public' && room.members.size < ROOM_CAPACITY)
                 .sort(([, a], [, b]) => b.members.size - a.members.size)[0];
-            const roomId = candidate?.[0] ?? createRoom()[0];
+            const roomId = candidate?.[0] ?? createRoom(undefined, 'matchmaking')[0];
             const result = await admit(socket, roomId, requestedDisplayName(socket, data));
             if (result.ok) {
                 emitAssignment(socket, result.roomId, result.role, result.room);
@@ -668,9 +686,10 @@ io.on('connection', (socket) => {
         const payload = asRecord(data);
         const roomId = sanitizeRoomId(payload?.room ?? payload?.roomId);
         const side = payload?.side;
-        const stroke = sanitizePreviewStroke(payload?.stroke ?? payload?.drawStroke ?? payload?.preview);
-        const strokeId = sanitizePreviewId(payload?.strokeId ?? payload?.previewId);
-        if (!roomId || (side !== 'left' && side !== 'right') || !stroke) return;
+        const stroke = sanitizePreviewStroke(payload?.segment ?? payload?.stroke ?? payload?.drawStroke ?? payload?.preview);
+        const previewId = payload?.strokeId ?? payload?.previewId;
+        const strokeId = previewId == null ? null : sanitizePreviewId(previewId);
+        if (!roomId || (side !== 'left' && side !== 'right') || !stroke || (strokeId === null && previewId != null)) return;
         const room = rooms.get(roomId);
         if (!room || room.phase !== 'drawing' || room.roundEndsAt === null || Date.now() >= room.roundEndsAt) return;
         if (room.members.get(socket.id)?.role !== side) return;
@@ -686,8 +705,9 @@ io.on('connection', (socket) => {
         const payload = asRecord(data);
         const roomId = sanitizeRoomId(payload?.room ?? payload?.roomId);
         const side = payload?.side;
-        const strokeId = sanitizePreviewId(payload?.strokeId ?? payload?.previewId);
-        if (!roomId || (side !== 'left' && side !== 'right')) return;
+        const previewId = payload?.strokeId ?? payload?.previewId;
+        const strokeId = previewId == null ? null : sanitizePreviewId(previewId);
+        if (!roomId || (side !== 'left' && side !== 'right') || (strokeId === null && previewId != null)) return;
         const room = rooms.get(roomId);
         if (!room || room.phase !== 'drawing' || room.roundEndsAt === null || Date.now() >= room.roundEndsAt) return;
         if (room.members.get(socket.id)?.role !== side) return;
@@ -749,7 +769,7 @@ io.on('connection', (socket) => {
         });
     });
 
-    socket.on('leave_room', () => {
+    socket.on('leave_room', (ack?: () => void) => {
         if (!allowSocketEvent(socket, 'leave_room')) return;
         void withAdmissionLock(async () => {
             const token = sanitizeSessionId(socket.handshake.auth?.sessionId);
@@ -759,6 +779,7 @@ io.on('connection', (socket) => {
             }
             await removeSocketFromRoom(socket, 'artist_left');
             if (token && identities.get(token) === socket.id) identities.delete(token);
+            if (typeof ack === 'function') ack();
         });
     });
 

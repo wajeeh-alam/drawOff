@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
 import { canvasPoint, redrawCanvas } from '../src/utils/canvasUtils.ts';
+import { formatRoomCode, isValidRoomCode, normaliseRoomId } from '../src/utils/roomCode.ts';
+
+const opaqueRoom = 'game_3fe6e7e1-05ba-43b4_a4df-90c942987e11';
+assert.equal(normaliseRoomId(formatRoomCode(opaqueRoom)), opaqueRoom, 'long room IDs round-trip without truncation');
+assert.equal(normaliseRoomId('ABCD 123'), 'game_ABCD123', 'spaced short display codes round-trip');
+assert.equal(normaliseRoomId('GAME_a-b_c'), 'game_a-b_c', 'manual prefix is normalized without changing its opaque suffix');
+assert.equal(isValidRoomCode('3fe6e7e1-05ba-43b4_a4df-90c942987e11'), true);
+assert.equal(isValidRoomCode('bad code!'), false);
 
 for (const width of [320, 768, 1200]) {
   assert.deepEqual(canvasPoint(10 + width / 2, 20 + width * .75 / 2, { left: 10, top: 20, width, height: width * .75 }), { x: 500, y: 375 });
