@@ -100,7 +100,7 @@ export function StatsPanel() {
     }, []);
 
     return (
-        <div className="h-40 w-48 rounded-lg border border-white/20 bg-[#2c2a3d] p-3 text-left text-white">
+        <div className="h-40 w-48 rounded-lg border border-[#4b5688] bg-[#222748] p-3 text-left text-white">
             <h4 className="mb-3 text-center text-sm font-bold">Live Stats</h4>
             <div className="space-y-2 text-xs text-gray-200">
                 <p className="flex justify-between"><span>Visits</span><span className="font-semibold text-white">{stats.visits}</span></p>

@@ -37,7 +37,7 @@ export function HowToPlay() {
     };
 
     return (
-        <div className="flex h-40 w-56 flex-col justify-between rounded-lg border border-white/20 bg-[#2c2a3d] p-3 text-white">
+        <div className="flex h-40 w-56 flex-col justify-between rounded-lg border border-[#4b5688] bg-[#222748] p-3 text-white">
             <h4 className="text-sm font-bold">{tutorial.title}</h4>
             <p className="mt-1 flex-1 overflow-y-auto text-xs">{tutorial.description}</p>
 

@@ -53,7 +53,7 @@ export function News() {
                 {`
                     .news-scroll {
                         scrollbar-width: thin;
-                        scrollbar-color: #4b5563 #2c2a3d;
+                        scrollbar-color: #6d5bd0 #222748;
                     }
 
                     .news-scroll::-webkit-scrollbar {
@@ -61,23 +61,23 @@ export function News() {
                     }
 
                     .news-scroll::-webkit-scrollbar-track {
-                        background: #2c2a3d;
+                        background: #222748;
                         border-radius: 999px;
                     }
 
                     .news-scroll::-webkit-scrollbar-thumb {
-                        background: #4b5563;
+                        background: #6d5bd0;
                         border-radius: 999px;
-                        border: 1px solid #2c2a3d;
+                        border: 1px solid #222748;
                     }
 
                     .news-scroll::-webkit-scrollbar-thumb:hover {
-                        background: #374151;
+                        background: #7b6cdf;
                     }
                 `}
             </style>
 
-            <div className="mx-5 w-48 h-40 rounded-lg border border-white/20 bg-[#2c2a3d] text-left text-white">
+            <div className="mx-5 w-48 h-40 rounded-lg border border-[#4b5688] bg-[#222748] text-left text-white">
                 <div className="news-scroll h-[calc(100%-1.5rem)] overflow-y-auto">
                     <h4 className="text-center my-2 text-sm font-bold">News</h4>
                     <div className="mt-1 space-y-2">
