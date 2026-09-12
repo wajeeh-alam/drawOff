@@ -123,15 +123,24 @@ const reservations = new Map<string, ReturnType<typeof setTimeout>>();
 type Vote = 'left' | 'right';
 
 interface RoomMember {
+    playerId: string;
     role: RoomRole;
     displayName: string;
+    score: number;
     joinedAt: number;
 }
 
 interface RoomState {
     prompt: string | null;
-    result: { winner: Vote | 'tie'; leftVotes: number; rightVotes: number; displayUntil: number } | null;
+    result: {
+        winner: Vote | 'tie'; leftVotes: number; rightVotes: number; displayUntil: number;
+        roundNumber?: number; leftArtist?: { playerId: string; displayName: string } | null;
+        rightArtist?: { playerId: string; displayName: string } | null;
+        scores?: Array<{ playerId: string; displayName: string; score: number }>;
+    } | null;
     members: Map<string, RoomMember>;
+    rotationQueue: string[];
+    lastRoundArtists: string[];
     hostId: string | null;
     nextMemberNumber: number;
     source: RoomSource;
@@ -141,6 +150,7 @@ interface RoomState {
     indexLeft: number;
     indexRight: number;
     phase: RoundPhase;
+    roundNumber: number;
     roundEndsAt: number | null;
     votes: Map<string, Vote>;
     hasStarted: boolean;
@@ -179,6 +189,8 @@ function createRoom(roomId: string | undefined = undefined, source: RoomSource =
         prompt: null,
         result: null,
         members: new Map(),
+        rotationQueue: [],
+        lastRoundArtists: [],
         hostId: null,
         nextMemberNumber: 1,
         source,
@@ -188,6 +200,7 @@ function createRoom(roomId: string | undefined = undefined, source: RoomSource =
         indexLeft: -1,
         indexRight: -1,
         phase: 'lobby',
+        roundNumber: 0,
         roundEndsAt: null,
         votes: new Map(),
         hasStarted: false,
@@ -229,13 +242,21 @@ function transferHost(room: RoomState): boolean {
     return true;
 }
 
+function queuedMembers(room: RoomState, connectedOnly = false): Array<[string, RoomMember]> {
+    const byPlayerId = new Map([...room.members].map(([socketId, member]) => [member.playerId, [socketId, member] as [string, RoomMember]]));
+    return room.rotationQueue.flatMap((playerId) => {
+        const member = byPlayerId.get(playerId);
+        return member && (!connectedOnly || connected(member[0])) ? [member] : [];
+    });
+}
+
 /** Fill open artist seats with connected judges, in their stable join order. */
 function promoteJudges(room: RoomState, changedMembers = new Set<string>()): boolean {
     if (room.phase !== 'lobby') return false;
     let changed = false;
     for (const side of ['left', 'right'] as const) {
         if ([...room.members.values()].some((member) => member.role === side)) continue;
-        const judge = connectedMembers(room).find(([, member]) => member.role === 'judge');
+        const judge = queuedMembers(room, true).find(([, member]) => member.role === 'judge');
         if (!judge) continue;
         judge[1].role = side;
         changedMembers.add(judge[0]);
@@ -269,6 +290,32 @@ function emitRoleAssignments(roomId: string, room: RoomState, changedMembers: Se
     }
 }
 
+function scoreSnapshot(room: RoomState) {
+    return room.rotationQueue.flatMap((playerId) => {
+        const member = [...room.members.values()].find((candidate) => candidate.playerId === playerId);
+        return member ? [{ playerId, displayName: member.displayName, score: member.score }] : [];
+    });
+}
+
+function rotateArtists(room: RoomState): Set<string> {
+    const changedMembers = new Set<string>();
+    if (!room.hasStarted || room.phase !== 'lobby') return changedMembers;
+    const completedArtists = (room.lastRoundArtists.length > 0 ? room.lastRoundArtists : [...room.members].filter(([, member]) => member.role === 'left' || member.role === 'right').map(([, member]) => member.playerId)).filter((playerId) => [...room.members.values()].some((member) => member.playerId === playerId));
+    room.rotationQueue = room.rotationQueue.filter((playerId) => !completedArtists.includes(playerId)).concat(completedArtists);
+    const selected = queuedMembers(room, true).slice(0, 2);
+    if (selected.length < 2) return changedMembers;
+    const leftPlayerId = selected[0]![1].playerId;
+    const rightPlayerId = selected[1]![1].playerId;
+    for (const [socketId, member] of room.members) {
+        const nextRole: RoomRole = leftPlayerId === member.playerId ? 'left' : rightPlayerId === member.playerId ? 'right' : 'judge';
+        if (member.role !== nextRole) {
+            member.role = nextRole;
+            if (connected(socketId)) changedMembers.add(socketId);
+        }
+    }
+    return changedMembers;
+}
+
 function clearRoundTimers(room: RoomState) {
     if (room.endTimer) clearTimeout(room.endTimer);
     if (room.tickTimer) clearInterval(room.tickTimer);
@@ -286,8 +333,10 @@ function emitRoomState(roomId: string, room: RoomState) {
 function roomSnapshot(roomId: string, room: RoomState) {
     const participants = [...room.members].map(([id, member]) => ({
         id,
+        playerId: member.playerId,
         displayName: member.displayName,
         role: member.role,
+        score: member.score,
         connected: connected(id),
         isHost: room.hostId === id,
     }));
@@ -299,6 +348,8 @@ function roomSnapshot(roomId: string, room: RoomState) {
         memberCount: participants.length,
         connectedCount: participants.filter((participant) => participant.connected).length,
         hostId: room.hostId,
+        roundNumber: room.roundNumber,
+        scores: scoreSnapshot(room),
         participants,
     };
 }
@@ -322,6 +373,8 @@ function emitRoundStatus(roomId: string, room: RoomState) {
         hasStarted: room.hasStarted,
         prompt: room.prompt,
         result: room.result,
+        roundNumber: room.roundNumber,
+        scores: scoreSnapshot(room),
     });
 }
 
@@ -338,10 +391,23 @@ function finishRound(roomId: string, room: RoomState) {
         else rightVotes += 1;
     }
     const winner: Vote | 'tie' = leftVotes === rightVotes ? 'tie' : leftVotes > rightVotes ? 'left' : 'right';
+    const leftArtist = [...room.members.values()].find((member) => member.role === 'left');
+    const rightArtist = [...room.members.values()].find((member) => member.role === 'right');
+    const winningArtist = winner === 'left' ? leftArtist : winner === 'right' ? rightArtist : undefined;
+    if (winningArtist) winningArtist.score += 1;
+    room.lastRoundArtists = [leftArtist?.playerId, rightArtist?.playerId].filter((playerId): playerId is string => Boolean(playerId));
     const displayUntil = Date.now() + RESULT_DISPLAY_MS;
-    room.result = { winner, leftVotes, rightVotes, displayUntil };
+    room.result = {
+        winner, leftVotes, rightVotes, displayUntil,
+        roundNumber: room.roundNumber,
+        leftArtist: leftArtist ? { playerId: leftArtist.playerId, displayName: leftArtist.displayName } : null,
+        rightArtist: rightArtist ? { playerId: rightArtist.playerId, displayName: rightArtist.displayName } : null,
+        scores: scoreSnapshot(room),
+    };
     room.roundEndsAt = displayUntil;
     io.to(roomId).emit('round_ended', room.result);
+    // Keep standings canonical during the reveal without mutating roles.
+    emitLobbySnapshot(roomId, room);
 
     room.endTimer = setTimeout(() => {
         if (rooms.get(roomId) !== room || room.phase !== 'results') return;
@@ -356,9 +422,10 @@ function finishRound(roomId: string, room: RoomState) {
         room.indexRight = -1;
         // Artists who left during results release their seats only when the
         // reveal finishes, so the roster changes together with the lobby UI.
-        const changedMembers = reconcileLobbyRoles(room);
+        const changedMembers = new Set<string>(reconcileLobbyRoles(room));
+        for (const changed of rotateArtists(room)) changedMembers.add(changed);
         emitRoleAssignments(roomId, room, changedMembers);
-        io.to(roomId).emit('round_reset', { phase: room.phase });
+        io.to(roomId).emit('round_reset', { phase: room.phase, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
         emitRoomState(roomId, room);
         emitRoundStatus(roomId, room);
         emitLobbySnapshot(roomId, room);
@@ -376,6 +443,7 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
 
     clearRoundTimers(room);
     room.phase = 'drawing';
+    room.roundNumber += 1;
     room.prompt = PROMPTS[Math.floor(Math.random() * PROMPTS.length)]!;
     room.result = null;
     room.hasStarted = true;
@@ -385,7 +453,7 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     room.indexLeft = -1;
     room.indexRight = -1;
     room.roundEndsAt = Date.now() + ROUND_DURATION_MS;
-    io.to(roomId).emit('round_started', { endsAt: room.roundEndsAt, durationMs: ROUND_DURATION_MS, prompt: room.prompt });
+    io.to(roomId).emit('round_started', { endsAt: room.roundEndsAt, durationMs: ROUND_DURATION_MS, prompt: room.prompt, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
     emitRoomState(roomId, room);
     room.tickTimer = setInterval(() => {
         if (room.phase !== 'drawing' || room.roundEndsAt === null) return;
@@ -395,7 +463,7 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
         clearRoundTimers(room);
         room.phase = 'voting';
         room.roundEndsAt = Date.now() + VOTING_DURATION_MS;
-        io.to(roomId).emit('round_status', { phase: room.phase, endsAt: room.roundEndsAt, prompt: room.prompt, result: null });
+        io.to(roomId).emit('round_status', { phase: room.phase, endsAt: room.roundEndsAt, prompt: room.prompt, result: null, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
         room.endTimer = setTimeout(() => finishRound(roomId, room), VOTING_DURATION_MS);
     }, ROUND_DURATION_MS);
     return { ok: true };
@@ -437,6 +505,7 @@ function removeMember(roomId: string, socketId: string, reason: 'artist_left' | 
     if (!member) return;
 
     room.members.delete(socketId);
+    room.rotationQueue = room.rotationQueue.filter((playerId) => playerId !== member.playerId);
     room.votes.delete(socketId);
     socketRooms.delete(socketId);
     if (room.hostId === socketId) room.hostId = null;
@@ -462,15 +531,10 @@ function handleDisconnect(roomId: string, socketId: string) {
     const vacatedRole = member.role;
     const changedMembers = new Set<string>();
     if (artist) cancelRound(roomId, room, 'artist_disconnected', false);
-    if (artist && room.phase === 'results') {
-        // Keep the reconnect reservation but release the artist seat. A
-        // connected judge will fill it when results return to the lobby.
-        member.role = 'judge';
-    }
     // In the lobby an offline artist seat may be filled immediately, but the
     // disconnected member stays in the room for the reconnect grace period.
     if (room.phase === 'lobby' && artist) {
-        const replacement = connectedMembers(room).find(([, candidate]) => candidate.role === 'judge');
+        const replacement = queuedMembers(room, true).find(([, candidate]) => candidate.role === 'judge');
         if (replacement) {
             member.role = 'judge';
             replacement[1].role = vacatedRole;
@@ -521,8 +585,23 @@ async function admit(socket: Socket, roomId: string, displayName: string | null)
         room.votes.delete(previousId);
         if (vote) room.votes.set(socket.id, vote);
         socketRooms.set(socket.id, roomId);
-        await socket.join(roomId);
-        transferHost(room);
+        try {
+            await socket.join(roomId);
+            transferHost(room);
+        } catch (error) {
+            const failedMember = room.members.get(socket.id);
+            room.members.delete(socket.id);
+            if (failedMember) room.rotationQueue = room.rotationQueue.filter((playerId) => playerId !== failedMember.playerId);
+            room.votes.delete(socket.id);
+            socketRooms.delete(socket.id);
+            if (room.hostId === socket.id) room.hostId = null;
+            transferHost(room);
+            if (room.members.size === 0) {
+                clearRoundTimers(room);
+                rooms.delete(roomId);
+            }
+            throw error;
+        }
     }
     if (previousId && previousId !== socket.id && io.sockets.sockets.get(previousId)?.connected) {
         return { ok: false as const, code: 'session_in_use' };
@@ -541,10 +620,13 @@ async function admit(socket: Socket, roomId: string, displayName: string | null)
     await removeSocketFromRoom(socket);
     const role = roleForRoom(room);
     room.members.set(socket.id, {
+        playerId: randomUUID(),
         role,
         displayName: displayName ?? `Player ${room.nextMemberNumber++}`,
+        score: 0,
         joinedAt: Date.now(),
     }); // Reserve before yielding to the adapter.
+    room.rotationQueue.push(room.members.get(socket.id)!.playerId);
     if (!room.hostId) room.hostId = socket.id;
     socketRooms.set(socket.id, roomId);
     try {
@@ -553,7 +635,9 @@ async function admit(socket: Socket, roomId: string, displayName: string | null)
         emitRoleAssignments(roomId, room, changedMembers);
         transferHost(room);
     } catch (error) {
+        const failedMember = room.members.get(socket.id);
         room.members.delete(socket.id);
+        if (failedMember) room.rotationQueue = room.rotationQueue.filter((playerId) => playerId !== failedMember.playerId);
         if (room.hostId === socket.id) room.hostId = null;
         socketRooms.delete(socket.id);
         if (room.members.size === 0) {
@@ -574,6 +658,10 @@ function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: Ro
         hostId: room.hostId,
         isHost: room.hostId === socket.id,
         displayName: room.members.get(socket.id)?.displayName,
+        playerId: room.members.get(socket.id)?.playerId,
+        score: room.members.get(socket.id)?.score,
+        roundNumber: room.roundNumber,
+        scores: scoreSnapshot(room),
         source: room.source,
         visibility: room.visibility,
     });
@@ -590,6 +678,8 @@ function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: Ro
         prompt: room.prompt,
         result: room.result,
         vote: room.votes.get(socket.id) ?? null,
+        roundNumber: room.roundNumber,
+        scores: scoreSnapshot(room),
     });
     socket.emit('vote_status', {
         votesCast: room.votes.size,

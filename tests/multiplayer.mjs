@@ -77,7 +77,7 @@ async function join({ token, name, room }) {
   return {
     socket,
     assignment: await assignment,
-    snapshot: await snapshot,
+    snapshot: await snapshot.catch(error => { error.message = `join ${room} snapshot: ${error.message}`; throw error; }),
     state: await state,
     status: await status,
   };
@@ -87,6 +87,39 @@ function participant(snapshot, name) {
   const member = snapshot.participants.find(candidate => candidate.displayName === name);
   assert.ok(member, `missing participant ${name}`);
   return member;
+}
+
+function scoreFor(scores, playerId) {
+  return scores.find(entry => entry.playerId === playerId);
+}
+
+function namedEvent(socket, name, predicate, label) {
+  return event(socket, name, predicate).catch(error => {
+    error.message = `${label}: ${error.message}`;
+    throw error;
+  });
+}
+
+async function playRound({ room, host, judge, voteSocket, vote, extraVotes = [] }) {
+  const started = namedEvent(judge.socket, 'round_started', () => true, `${room} round started`);
+  host.socket.emit('start_round', { room });
+  const round = await started;
+  assert.ok(round.roundNumber > 0);
+  await namedEvent(judge.socket, 'round_status', status => status.phase === 'voting', `${room} voting`);
+  const ended = namedEvent(judge.socket, 'round_ended', () => true, `${room} round ended`);
+  const postScoreSnapshot = namedEvent(judge.socket, 'room_snapshot', () => true, `${room} post-score snapshot`);
+  voteSocket.socket.emit('cast_vote', { room, vote });
+  for (const extra of extraVotes) extra.socket.emit('cast_vote', { room, vote: extra.vote });
+  return { round, result: await ended, postScoreSnapshot: await postScoreSnapshot };
+}
+
+async function waitForReset(socket, label = 'round_reset') {
+  try {
+    return await event(socket, 'round_reset', reset => reset.phase === 'lobby');
+  } catch (error) {
+    error.message = `${label}: ${error.message}`;
+    throw error;
+  }
 }
 
 const stroke = {
@@ -273,16 +306,30 @@ try {
   assert.equal(participant(restoredJudge.snapshot, 'Judge renamed by client').role, 'judge');
 
   await noEvent(restoredJudge.socket, 'round_reset', 100);
-  const reset = event(restoredJudge.socket, 'round_reset');
+  const reset = namedEvent(restoredJudge.socket, 'round_reset', data => data.phase === 'lobby', 'lifecycle lobby reset');
+  const resetSnapshot = namedEvent(restoredJudge.socket, 'room_snapshot', snapshot => snapshot.roomId === gameRoom, 'lifecycle post-reset snapshot');
   assert.equal((await reset).phase, 'lobby');
+  const lifecycleRoster = await resetSnapshot;
+  const lifecycleSockets = [host, artist, restoredJudge, votingJudge, drawingJudge];
+  const lifecycleArtists = lifecycleRoster.participants.filter(member =>
+    member.connected && (member.role === 'left' || member.role === 'right'));
+  assert.equal(lifecycleArtists.length, 2);
+  for (const role of ['left', 'right']) {
+    assert.equal(lifecycleArtists.filter(member => member.role === role).length, 1);
+  }
 
-  const nextRound = event(restoredJudge.socket, 'round_started');
+  const nextRound = namedEvent(restoredJudge.socket, 'round_started', () => true, 'lifecycle next round');
   host.socket.emit('start_round', { room: gameRoom });
   await nextRound;
   // Losing an artist during drawing aborts the round safely back to the lobby.
-  const cancelled = event(restoredJudge.socket, 'round_reset');
-  const lobbyStatus = event(restoredJudge.socket, 'round_status', status => status.phase === 'lobby');
-  artist.socket.disconnect();
+  const cancelled = namedEvent(restoredJudge.socket, 'round_reset', reset => reset.reason === 'artist_disconnected', 'lifecycle cancellation reset');
+  const lobbyStatus = namedEvent(restoredJudge.socket, 'round_status', status => status.phase === 'lobby', 'lifecycle cancellation status');
+  const leftArtist = lifecycleArtists.find(member =>
+    member.role === 'left' && member.playerId !== restoredJudge.assignment.playerId)
+    ?? lifecycleArtists.find(member => member.playerId !== restoredJudge.assignment.playerId);
+  const leftArtistSocket = lifecycleSockets.find(candidate => candidate.assignment.playerId === leftArtist.playerId);
+  assert.ok(leftArtistSocket, 'left artist socket should be discoverable by playerId');
+  leftArtistSocket.socket.disconnect();
   assert.equal((await cancelled).reason, 'artist_disconnected');
   assert.equal((await lobbyStatus).phase, 'lobby');
 
@@ -328,7 +375,7 @@ try {
 
   // The offline reservation does not block a meaningful start once both
   // connected artists and a further connected judge are present.
-  const reservedStarted = event(furtherJudge.socket, 'round_started');
+  const reservedStarted = namedEvent(furtherJudge.socket, 'round_started', () => true, 'reserved round started');
   reservedHost.socket.emit('start_round', { room: reservedArtistRoom });
   await reservedStarted;
 
@@ -338,6 +385,20 @@ try {
   const afterTransfer = await transferred;
   assert.equal(participant(afterTransfer, 'Reserve Judge').isHost, true);
   assert.equal(afterTransfer.hostId, participant(afterTransfer, 'Reserve Judge').id);
+
+  // A transferred host can successfully start once the promoted artist and
+  // judge seats are present.
+  const transferredStartRoom = `transferred_start_${process.pid}`;
+  const transferStartA = await join({ token: 'transfer-start-a', name: 'Transfer A', room: transferredStartRoom });
+  const transferStartB = await join({ token: 'transfer-start-b', name: 'Transfer B', room: transferredStartRoom });
+  const transferStartC = await join({ token: 'transfer-start-c', name: 'Transfer C', room: transferredStartRoom });
+  const transferStartD = await join({ token: 'transfer-start-d', name: 'Transfer D', room: transferredStartRoom });
+  const transferredPromotion = namedEvent(transferStartC.socket, 'player_side_assigned', side => side === 'left', 'transferred host promotion');
+  transferStartA.socket.emit('leave_room');
+  assert.equal(await transferredPromotion, 'left');
+  const transferredRound = namedEvent(transferStartC.socket, 'round_started', () => true, 'transferred host start');
+  transferStartB.socket.emit('start_round', { room: transferredStartRoom });
+  await transferredRound;
 
   // When the final member explicitly leaves, a later room-code join starts cleanly.
   reserveJudge.socket.emit('leave_room');
@@ -350,19 +411,196 @@ try {
   const resultHost = await join({ token: 'result-host', name: 'Result Host', room: resultPromotionRoom });
   const resultArtist = await join({ token: 'result-artist', name: 'Result Artist', room: resultPromotionRoom });
   const resultJudge = await join({ token: 'result-judge', name: 'Result Judge', room: resultPromotionRoom });
-  const resultRoundStarted = event(resultJudge.socket, 'round_started');
+  const resultRoundStarted = namedEvent(resultJudge.socket, 'round_started', () => true, 'result promotion round started');
   resultHost.socket.emit('start_round', { room: resultPromotionRoom });
   await resultRoundStarted;
-  await event(resultJudge.socket, 'round_status', status => status.phase === 'voting');
-  const resultEnded = event(resultHost.socket, 'round_ended');
+  await namedEvent(resultJudge.socket, 'round_status', status => status.phase === 'voting', 'result promotion voting');
+  const resultEnded = namedEvent(resultHost.socket, 'round_ended', () => true, 'result promotion round ended');
   resultJudge.socket.emit('cast_vote', { room: resultPromotionRoom, vote: 'left' });
   await resultEnded;
-  const resultReset = event(resultHost.socket, 'round_reset');
-  const resultPromotion = event(resultHost.socket, 'room_snapshot', snapshot =>
-    participant(snapshot, 'Result Judge').role === 'right');
+  const resultReset = namedEvent(resultHost.socket, 'round_reset', data => data.phase === 'lobby', 'result promotion reset');
+  const resultPromotion = namedEvent(resultHost.socket, 'room_snapshot', snapshot =>
+    participant(snapshot, 'Result Judge').role === 'left', 'result promotion');
   resultArtist.socket.disconnect();
   assert.equal((await resultReset).phase, 'lobby');
-  assert.equal(participant(await resultPromotion, 'Result Judge').role, 'right');
+  assert.equal(participant(await resultPromotion, 'Result Judge').role, 'left');
+
+  // Completed rounds award exactly one point to the winning artist, ties award
+  // zero, and cancellation awards zero without advancing the round number.
+  const scoreRoom = `score_contract_${process.pid}`;
+  const scoreHost = await join({ token: 'score-a', name: 'Score A', room: scoreRoom });
+  const scoreArtist = await join({ token: 'score-b', name: 'Score B', room: scoreRoom });
+  const scoreJudge = await join({ token: 'score-c', name: 'Score C', room: scoreRoom });
+  const scoreJudgeTwo = await join({ token: 'score-d', name: 'Score D', room: scoreRoom });
+  const scoreAId = scoreHost.assignment.playerId;
+  const scoreBId = scoreArtist.assignment.playerId;
+  const scoreCId = scoreJudge.assignment.playerId;
+  const firstScoreRound = await playRound({ room: scoreRoom, host: scoreHost, judge: scoreJudge, voteSocket: scoreJudge, vote: 'left', extraVotes: [{ socket: scoreJudgeTwo.socket, vote: 'left' }] });
+  assert.equal(firstScoreRound.result.winner, 'left');
+  assert.equal(scoreFor(firstScoreRound.result.scores, scoreAId).score, 1);
+  assert.equal(participant(firstScoreRound.postScoreSnapshot, 'Score A').score, 1);
+  assert.equal(scoreFor(firstScoreRound.result.scores, scoreBId).score, 0);
+  const scoreReset = waitForReset(scoreHost.socket, 'score first reset');
+  await scoreReset;
+
+  const tieRound = await playRound({ room: scoreRoom, host: scoreHost, judge: scoreHost, voteSocket: scoreHost, vote: 'left', extraVotes: [{ socket: scoreArtist.socket, vote: 'right' }] });
+  assert.equal(tieRound.result.winner, 'tie');
+  assert.equal(scoreFor(tieRound.result.scores, scoreAId).score, 1);
+  assert.equal(scoreFor(tieRound.result.scores, scoreBId).score, 0);
+  const tieReset = waitForReset(scoreHost.socket, 'score tie reset');
+  await tieReset;
+
+  // A cancellation is not a completed round and leaves scores untouched.
+  const cancelRoom = `score_cancel_${process.pid}`;
+  const cancelHost = await join({ token: 'cancel-a', name: 'Cancel A', room: cancelRoom });
+  const cancelArtist = await join({ token: 'cancel-b', name: 'Cancel B', room: cancelRoom });
+  const cancelJudge = await join({ token: 'cancel-c', name: 'Cancel C', room: cancelRoom });
+  const cancelJudgeTwo = await join({ token: 'cancel-d', name: 'Cancel D', room: cancelRoom });
+  const cancelAId = cancelHost.assignment.playerId;
+  const cancelledRoundNumber = 1;
+  const cancellationStarted = namedEvent(cancelJudge.socket, 'round_started', () => true, 'score cancellation round started');
+  cancelHost.socket.emit('start_round', { room: cancelRoom });
+  const cancellationRound = await cancellationStarted;
+  assert.equal(cancellationRound.roundNumber, cancelledRoundNumber);
+  const scoreCancelled = namedEvent(cancelJudge.socket, 'round_cancelled', () => true, 'score cancellation event');
+  const scoreCancelledReset = namedEvent(cancelJudge.socket, 'round_reset', reset => reset.reason === 'artist_disconnected', 'score cancellation reset');
+  cancelHost.socket.disconnect();
+  assert.equal((await scoreCancelled).reason, 'artist_disconnected');
+  assert.equal((await scoreCancelledReset).reason, 'artist_disconnected');
+  const scoreAfterCancel = await join({ token: 'cancel-a', name: 'Cancel A Returned', room: cancelRoom });
+  assert.equal(scoreAfterCancel.assignment.playerId, cancelAId);
+  assert.equal(scoreAfterCancel.snapshot.roundNumber, cancelledRoundNumber);
+  assert.equal(scoreFor(scoreAfterCancel.snapshot.scores, cancelAId).score, 0);
+  const cancelBId = cancelArtist.assignment.playerId;
+  const cancelCId = cancelJudge.assignment.playerId;
+  const cancelDId = cancelJudgeTwo.assignment.playerId;
+  const expectedCancelledPairing = [`left:${cancelCId}`, `right:${cancelBId}`].sort();
+  assert.deepEqual(scoreAfterCancel.snapshot.participants
+    .filter(member => member.role === 'left' || member.role === 'right')
+    .map(member => `${member.role}:${member.playerId}`).sort(), expectedCancelledPairing);
+  const followupResult = await playRound({ room: cancelRoom, host: cancelArtist, judge: scoreAfterCancel, voteSocket: scoreAfterCancel, vote: 'left' });
+  assert.equal(followupResult.round.roundNumber, cancelledRoundNumber + 1);
+  // Queue math: initial [A,B,C,D], cancellation does not rotate; follow-up
+  // artists are [C,B], so completed reset yields [A,D,C,B] => A/D artists.
+  const expectedFollowupPairing = [`left:${cancelAId}`, `right:${cancelDId}`].sort();
+  const followupAfterReset = namedEvent(cancelArtist.socket, 'room_snapshot', snapshot =>
+    snapshot.participants.some(member => member.playerId === cancelAId && member.role === 'left')
+      && snapshot.participants.some(member => member.playerId === cancelDId && member.role === 'right'), 'cancellation follow-up post-reset rotation');
+  await waitForReset(cancelArtist.socket, 'cancellation follow-up reset');
+  const followupSnapshot = await followupAfterReset;
+  assert.deepEqual(followupSnapshot.participants
+    .filter(member => member.role === 'left' || member.role === 'right')
+    .map(member => `${member.role}:${member.playerId}`).sort(), expectedFollowupPairing);
+
+  // Three-player rotation is queue order, and scores follow playerId across
+  // side changes: A/B -> C/A -> B/C.
+  const threeRoom = `rotation_three_${process.pid}`;
+  const threeA = await join({ token: 'three-a', name: 'Three A', room: threeRoom });
+  const threeB = await join({ token: 'three-b', name: 'Three B', room: threeRoom });
+  const threeC = await join({ token: 'three-c', name: 'Three C', room: threeRoom });
+  const threeIds = [threeA.assignment.playerId, threeB.assignment.playerId, threeC.assignment.playerId];
+  let threeRound = await playRound({ room: threeRoom, host: threeA, judge: threeC, voteSocket: threeC, vote: 'left' });
+  assert.equal(threeRound.result.winner, 'left');
+  const threeAfterOnePromise = namedEvent(threeA.socket, 'room_snapshot', snapshot =>
+    participant(snapshot, 'Three C').role === 'left' && participant(snapshot, 'Three A').role === 'right'
+      && scoreFor(snapshot.scores, threeA.assignment.playerId).score === 1, 'three after one');
+  let threeReset = waitForReset(threeA.socket, 'three first reset');
+  await threeReset;
+  const threeAfterOne = await threeAfterOnePromise;
+  assert.equal(participant(threeAfterOne, 'Three C').role, 'left');
+  assert.equal(participant(threeAfterOne, 'Three A').role, 'right');
+  threeRound = await playRound({ room: threeRoom, host: threeA, judge: threeB, voteSocket: threeB, vote: 'left' });
+  const threeAfterTwoPromise = namedEvent(threeA.socket, 'room_snapshot', snapshot =>
+    participant(snapshot, 'Three B').role === 'left' && participant(snapshot, 'Three C').role === 'right', 'three after two');
+  threeReset = waitForReset(threeA.socket, 'three second reset');
+  await threeReset;
+  const threeAfterTwo = await threeAfterTwoPromise;
+  assert.equal(participant(threeAfterTwo, 'Three B').role, 'left');
+  assert.equal(participant(threeAfterTwo, 'Three C').role, 'right');
+  assert.equal(scoreFor(threeRound.result.scores, threeIds[2]).score, 1);
+
+  // Four-player rotation alternates A/B -> C/D -> A/B.
+  const fourRoom = `rotation_four_${process.pid}`;
+  const fourA = await join({ token: 'four-a', name: 'Four A', room: fourRoom });
+  const fourB = await join({ token: 'four-b', name: 'Four B', room: fourRoom });
+  const fourC = await join({ token: 'four-c', name: 'Four C', room: fourRoom });
+  const fourD = await join({ token: 'four-d', name: 'Four D', room: fourRoom });
+  await playRound({ room: fourRoom, host: fourA, judge: fourC, voteSocket: fourC, vote: 'left' });
+  const fourAfterOnePromise = namedEvent(fourA.socket, 'room_snapshot', snapshot =>
+    participant(snapshot, 'Four C').role === 'left' && participant(snapshot, 'Four D').role === 'right'
+      && scoreFor(snapshot.scores, fourA.assignment.playerId).score === 1, 'four after one');
+  let fourReset = waitForReset(fourA.socket, 'four first reset');
+  await fourReset;
+  const fourAfterOne = await fourAfterOnePromise;
+  assert.equal(participant(fourAfterOne, 'Four C').role, 'left');
+  assert.equal(participant(fourAfterOne, 'Four D').role, 'right');
+  await playRound({ room: fourRoom, host: fourA, judge: fourA, voteSocket: fourA, vote: 'right' });
+  const fourAfterTwoPromise = namedEvent(fourA.socket, 'room_snapshot', snapshot =>
+    participant(snapshot, 'Four A').role === 'left' && participant(snapshot, 'Four B').role === 'right', 'four after two');
+  fourReset = waitForReset(fourA.socket, 'four second reset');
+  await fourReset;
+  const fourAfterTwo = await fourAfterTwoPromise;
+  assert.equal(participant(fourAfterTwo, 'Four A').role, 'left');
+  assert.equal(participant(fourAfterTwo, 'Four B').role, 'right');
+
+  // A result is immutable through reconnect and the reveal interval; no
+  // rotation or role assignment occurs until displayUntil.
+  const immutableRoom = `immutable_result_${process.pid}`;
+  const immutableA = await join({ token: 'immutable-a', name: 'Immutable A', room: immutableRoom });
+  const immutableB = await join({ token: 'immutable-b', name: 'Immutable B', room: immutableRoom });
+  const immutableJudge = await join({ token: 'immutable-c', name: 'Immutable Judge', room: immutableRoom });
+  const immutableResultPromise = playRound({ room: immutableRoom, host: immutableA, judge: immutableJudge, voteSocket: immutableJudge, vote: 'left' });
+  const immutableRound = await immutableResultPromise;
+  const immutableResult = immutableRound.result;
+  const immutableArtistId = immutableA.assignment.playerId;
+  assert.equal(immutableResult.leftArtist.playerId, immutableArtistId);
+  assert.equal(immutableResult.leftArtist.displayName, 'Immutable A');
+  assert.equal(scoreFor(immutableResult.scores, immutableArtistId).score, 1);
+  immutableA.socket.disconnect();
+  const immutableReconnected = await join({ token: 'immutable-a', name: 'Immutable A Refreshed', room: immutableRoom });
+  assert.equal(immutableReconnected.assignment.playerId, immutableArtistId);
+  assert.equal(immutableReconnected.assignment.role, 'left');
+  assert.deepEqual(immutableReconnected.status.result, immutableResult);
+  let unexpectedJudgeAssignment = false;
+  const judgeAssignmentHandler = () => { unexpectedJudgeAssignment = true; };
+  immutableReconnected.socket.on('judge_assigned', judgeAssignmentHandler);
+  const immutableReset = namedEvent(immutableReconnected.socket, 'round_reset', data => data.phase === 'lobby', 'immutable result reset');
+  const immutablePostReset = namedEvent(immutableReconnected.socket, 'room_snapshot', snapshot =>
+    snapshot.participants.some(member => member.playerId === immutableJudge.assignment.playerId && member.role === 'left')
+      && snapshot.participants.some(member => member.playerId === immutableArtistId && member.role === 'right'), 'immutable post-reset rotation');
+  await immutableReset;
+  immutableReconnected.socket.off('judge_assigned', judgeAssignmentHandler);
+  assert.equal(unexpectedJudgeAssignment, false, 'artist must not be reassigned as judge during results reveal');
+  const immutableResetSnapshot = await immutablePostReset;
+  assert.equal(immutableResetSnapshot.participants.find(member => member.playerId === immutableJudge.assignment.playerId).role, 'left');
+  assert.equal(immutableResetSnapshot.participants.find(member => member.playerId === immutableArtistId).role, 'right');
+
+  // Queue order fills a vacancy, offline reservations are skipped, and a
+  // late joiner waits as a judge when no vacancy exists.
+  const vacancyRoom = `vacancy_queue_${process.pid}`;
+  const vacancyA = await join({ token: 'vacancy-a', name: 'Vacancy A', room: vacancyRoom });
+  const vacancyB = await join({ token: 'vacancy-b', name: 'Vacancy B', room: vacancyRoom });
+  const vacancyOffline = await join({ token: 'vacancy-c', name: 'Offline C', room: vacancyRoom });
+  const vacancyD = await join({ token: 'vacancy-d', name: 'Vacancy D', room: vacancyRoom });
+  vacancyOffline.socket.disconnect();
+  const vacancyPromotion = event(vacancyD.socket, 'player_side_assigned', side => side === 'left');
+  vacancyA.socket.emit('leave_room');
+  assert.equal(await vacancyPromotion, 'left');
+  const late = await join({ token: 'vacancy-e', name: 'Late E', room: vacancyRoom });
+  assert.equal(late.assignment.role, 'judge');
+  assert.equal(late.snapshot.memberCount, 4);
+
+  // Host-only start can be reused after reset; non-host and in-progress
+  // starts are rejected, while a transferred host can start.
+  const inProgress = event(fourA.socket, 'round_started');
+  fourA.socket.emit('start_round', { room: fourRoom });
+  await inProgress;
+  const notHost = event(fourB.socket, 'round_start_error');
+  fourB.socket.emit('start_round', { room: fourRoom });
+  assert.equal((await notHost).code, 'not_host');
+  const transferredStart = event(fourA.socket, 'round_start_error');
+  fourA.socket.emit('start_round', { room: fourRoom });
+  assert.equal((await transferredStart).code, 'not_in_lobby');
 
   console.log('PASS: matchmaking privacy, lobby roster/names, host-only meaningful starts, capacity/invalid rooms, bounded previews, results, reconnect, explicit leave, promotion, and host transfer');
 } finally {
