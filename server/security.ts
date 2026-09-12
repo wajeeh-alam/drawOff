@@ -26,7 +26,7 @@ export function sanitizeSessionId(value: unknown): string | null {
     return trimmed;
 }
 
-/** Room ids are server-generated UUIDs or short user codes; keep them tight. */
+/** Room ids are server-generated short codes or explicit client room ids; keep them tight. */
 const ROOM_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PREVIEW_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 

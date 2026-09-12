@@ -4,7 +4,7 @@ import { Server, type Socket } from 'socket.io';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { Stroke } from '../src/types/canvas.types.js';
 import { db, initDb } from './db.js';
 import { logSecurityEvent } from './logger.js';
@@ -151,6 +151,19 @@ interface RoomState {
 const rooms = new Map<string, RoomState>();
 const socketRooms = new Map<string, string>();
 
+// Keep generated matchmaking codes short and easy to read aloud/type. Omit
+// characters that are commonly confused (0/O and 1/I) from the alphabet.
+const MATCH_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MATCH_CODE_LENGTH = 6;
+
+function nextMatchmakingRoomId(): string {
+    let roomId: string;
+    do {
+        roomId = `game_${Array.from({ length: MATCH_CODE_LENGTH }, () => MATCH_CODE_ALPHABET[randomInt(MATCH_CODE_ALPHABET.length)]).join('')}`;
+    } while (rooms.has(roomId));
+    return roomId;
+}
+
 // Socket.IO handlers may be async and adapters can make room operations async.
 // Serialising admission keeps "find a room" and "reserve its final slot" atomic.
 let admissionQueue = Promise.resolve();
@@ -160,7 +173,8 @@ function withAdmissionLock<T>(operation: () => Promise<T> | T): Promise<T> {
     return result;
 }
 
-function createRoom(roomId = `game_${randomUUID()}`, source: RoomSource = 'explicit'): [string, RoomState] {
+function createRoom(roomId: string | undefined = undefined, source: RoomSource = 'explicit'): [string, RoomState] {
+    const finalRoomId = roomId ?? (source === 'matchmaking' ? nextMatchmakingRoomId() : `game_${randomUUID()}`);
     const room: RoomState = {
         prompt: null,
         result: null,
@@ -180,8 +194,8 @@ function createRoom(roomId = `game_${randomUUID()}`, source: RoomSource = 'expli
         endTimer: undefined,
         tickTimer: undefined,
     };
-    rooms.set(roomId, room);
-    return [roomId, room];
+    rooms.set(finalRoomId, room);
+    return [finalRoomId, room];
 }
 
 function roleForRoom(room: RoomState): RoomRole {
@@ -216,7 +230,7 @@ function transferHost(room: RoomState): boolean {
 }
 
 /** Fill open artist seats with connected judges, in their stable join order. */
-function promoteJudges(room: RoomState): boolean {
+function promoteJudges(room: RoomState, changedMembers = new Set<string>()): boolean {
     if (room.phase !== 'lobby') return false;
     let changed = false;
     for (const side of ['left', 'right'] as const) {
@@ -224,9 +238,35 @@ function promoteJudges(room: RoomState): boolean {
         const judge = connectedMembers(room).find(([, member]) => member.role === 'judge');
         if (!judge) continue;
         judge[1].role = side;
+        changedMembers.add(judge[0]);
         changed = true;
     }
     return changed;
+}
+
+/**
+ * Release disconnected artist seats while staying in the lobby. The former
+ * artist remains as an offline judge reservation, so a reconnect can safely
+ * return as a judge after another player takes the seat.
+ */
+function reconcileLobbyRoles(room: RoomState, changedMembers = new Set<string>()): Set<string> {
+    if (room.phase !== 'lobby') return changedMembers;
+    for (const side of ['left', 'right'] as const) {
+        const artist = [...room.members].find(([, member]) => member.role === side);
+        if (!artist || connected(artist[0])) continue;
+        artist[1].role = 'judge';
+        changedMembers.add(artist[0]);
+    }
+    promoteJudges(room, changedMembers);
+    return changedMembers;
+}
+
+function emitRoleAssignments(roomId: string, room: RoomState, changedMembers: Set<string>) {
+    for (const socketId of changedMembers) {
+        const member = room.members.get(socketId);
+        const socket = io.sockets.sockets.get(socketId);
+        if (member && socket?.connected) emitAssignment(socket, roomId, member.role, room);
+    }
 }
 
 function clearRoundTimers(room: RoomState) {
@@ -316,7 +356,8 @@ function finishRound(roomId: string, room: RoomState) {
         room.indexRight = -1;
         // Artists who left during results release their seats only when the
         // reveal finishes, so the roster changes together with the lobby UI.
-        promoteJudges(room);
+        const changedMembers = reconcileLobbyRoles(room);
+        emitRoleAssignments(roomId, room, changedMembers);
         io.to(roomId).emit('round_reset', { phase: room.phase });
         emitRoomState(roomId, room);
         emitRoundStatus(roomId, room);
@@ -401,7 +442,8 @@ function removeMember(roomId: string, socketId: string, reason: 'artist_left' | 
     if (room.hostId === socketId) room.hostId = null;
     if (member.role === 'left' || member.role === 'right') cancelRound(roomId, room, reason, false);
     transferHost(room);
-    promoteJudges(room);
+    const changedMembers = reconcileLobbyRoles(room);
+    emitRoleAssignments(roomId, room, changedMembers);
     if (room.members.size === 0) {
         clearRoundTimers(room);
         rooms.delete(roomId);
@@ -418,6 +460,7 @@ function handleDisconnect(roomId: string, socketId: string) {
 
     const artist = member.role === 'left' || member.role === 'right';
     const vacatedRole = member.role;
+    const changedMembers = new Set<string>();
     if (artist) cancelRound(roomId, room, 'artist_disconnected', false);
     if (artist && room.phase === 'results') {
         // Keep the reconnect reservation but release the artist seat. A
@@ -431,10 +474,12 @@ function handleDisconnect(roomId: string, socketId: string) {
         if (replacement) {
             member.role = 'judge';
             replacement[1].role = vacatedRole;
+            changedMembers.add(replacement[0]);
         }
-        promoteJudges(room);
+        reconcileLobbyRoles(room, changedMembers);
     }
     transferHost(room);
+    emitRoleAssignments(roomId, room, changedMembers);
     emitVoteStatus(roomId, room);
     emitLobbySnapshot(roomId, room);
 }
@@ -486,6 +531,8 @@ async function admit(socket: Socket, roomId: string, displayName: string | null)
     const existingMember = room.members.get(socket.id);
     if (existingMember) {
         if (displayName) existingMember.displayName = displayName;
+        const changedMembers = reconcileLobbyRoles(room);
+        emitRoleAssignments(roomId, room, changedMembers);
         transferHost(room);
         return { ok: true as const, roomId, role: existingMember.role, room };
     }
@@ -502,6 +549,8 @@ async function admit(socket: Socket, roomId: string, displayName: string | null)
     socketRooms.set(socket.id, roomId);
     try {
         await socket.join(roomId);
+        const changedMembers = reconcileLobbyRoles(room);
+        emitRoleAssignments(roomId, room, changedMembers);
         transferHost(room);
     } catch (error) {
         room.members.delete(socket.id);
@@ -513,7 +562,7 @@ async function admit(socket: Socket, roomId: string, displayName: string | null)
         }
         throw error;
     }
-    return { ok: true as const, roomId, role, room };
+    return { ok: true as const, roomId, role: room.members.get(socket.id)?.role ?? role, room };
 }
 
 function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: RoomState) {

@@ -17,7 +17,7 @@ const server = spawn(process.execPath, ['--loader', 'ts-node/esm', 'index.ts'], 
     ROUND_DURATION_MS: '500',
     VOTING_DURATION_MS: '300',
     RESULT_DISPLAY_MS: '600',
-    RECONNECT_MS: '300',
+    RECONNECT_MS: '1200',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -137,8 +137,24 @@ try {
   const matchedAssignment = event(matcher, 'room_assigned');
   const matchedSnapshot = event(matcher, 'room_snapshot');
   matcher.emit('find_match', { displayName: 'Matchmaker' });
-  assert.notEqual((await matchedAssignment).roomId, privateRoom);
-  assert.equal((await matchedSnapshot).visibility, 'public');
+  const firstMatch = await matchedAssignment;
+  const firstMatchSnapshot = await matchedSnapshot;
+  assert.match(firstMatch.roomId, /^game_[A-HJ-NP-Z2-9]{6}$/);
+  assert.notEqual(firstMatch.roomId, privateRoom);
+  assert.equal(firstMatch.visibility, 'public');
+  assert.equal(firstMatchSnapshot.visibility, 'public');
+
+  // Matchmaking reuses an eligible public room, while explicit-code rooms
+  // remain private and excluded from the pool.
+  const matcherTwo = await connect('matchmaker-token-2');
+  const secondMatchAssignment = event(matcherTwo, 'room_assigned');
+  const secondMatchSnapshot = event(matcherTwo, 'room_snapshot');
+  matcherTwo.emit('find_match', { displayName: 'Matchmaker 2' });
+  const secondMatch = await secondMatchAssignment;
+  const secondMatchRoom = await secondMatchSnapshot;
+  assert.equal(secondMatch.roomId, firstMatch.roomId);
+  assert.equal(secondMatch.visibility, 'public');
+  assert.equal(secondMatchRoom.visibility, 'public');
 
   // A room stays in the lobby until its host explicitly starts a meaningful round.
   const gameRoom = `lifecycle_${process.pid}`;
@@ -246,11 +262,14 @@ try {
   assert.ok(result.displayUntil - Date.now() > 180, 'results should persist for a visible interval');
 
   // Refresh reconnect keeps a non-departing member's seat, vote, name, and result snapshot.
+  const memberCountBeforeRefresh = votingJudge.assignment.memberCount;
   votingJudge.socket.disconnect();
   const restoredJudge = await join({ token: 'judge-token', name: 'Judge renamed by client', room: gameRoom });
   assert.equal(restoredJudge.assignment.role, 'judge');
   assert.equal(restoredJudge.status.phase, 'results');
   assert.deepEqual(restoredJudge.status.result, result);
+  assert.equal(restoredJudge.assignment.memberCount, memberCountBeforeRefresh);
+  assert.equal(restoredJudge.snapshot.participants.filter(member => member.id === restoredJudge.socket.id).length, 1);
   assert.equal(participant(restoredJudge.snapshot, 'Judge renamed by client').role, 'judge');
 
   await noEvent(restoredJudge.socket, 'round_reset', 100);
@@ -278,6 +297,40 @@ try {
   const afterPromotion = await promoted;
   assert.equal(participant(afterPromotion, 'Promoter Host').isHost, true);
   assert.equal(participant(afterPromotion, 'Reserve Judge').role, 'right');
+
+  // An artist disconnecting in the lobby keeps a reconnect reservation, but
+  // releases the connected seat so a later judge is promoted into it.
+  const reservedArtistRoom = `reserved_artist_${process.pid}`;
+  const reservedHost = await join({ token: 'reserved-host', name: 'Reserved Host', room: reservedArtistRoom });
+  const reservedArtist = await join({ token: 'reserved-artist', name: 'Former Artist', room: reservedArtistRoom });
+  const existingJudge = await join({ token: 'reserved-judge', name: 'Existing Judge', room: reservedArtistRoom });
+  const promotedAssignment = event(existingJudge.socket, 'player_side_assigned', side => side === 'right');
+  const artistReleased = event(reservedHost.socket, 'room_snapshot', snapshot =>
+    participant(snapshot, 'Former Artist').role === 'judge');
+  reservedArtist.socket.disconnect();
+  const releasedSnapshot = await artistReleased;
+  assert.equal(participant(releasedSnapshot, 'Former Artist').role, 'judge');
+  assert.equal(await promotedAssignment, 'right');
+
+  const replacementJudge = await join({ token: 'replacement-judge', name: 'Replacement Judge', room: reservedArtistRoom });
+  assert.equal(replacementJudge.assignment.role, 'judge');
+  const furtherJudge = await join({ token: 'further-judge', name: 'Further Judge', room: reservedArtistRoom });
+  assert.equal(furtherJudge.assignment.role, 'judge');
+
+  // Reconnecting the former artist restores its reservation as a judge and
+  // does not duplicate either artist role.
+  const restoredArtist = await join({ token: 'reserved-artist', name: 'Former Artist Restored', room: reservedArtistRoom });
+  assert.equal(restoredArtist.assignment.role, 'judge');
+  const restoredParticipants = restoredArtist.snapshot.participants;
+  assert.equal(restoredParticipants.filter(member => member.role === 'left').length, 1);
+  assert.equal(restoredParticipants.filter(member => member.role === 'right').length, 1);
+  assert.equal(restoredParticipants.filter(member => member.role === 'judge').length, 3);
+
+  // The offline reservation does not block a meaningful start once both
+  // connected artists and a further connected judge are present.
+  const reservedStarted = event(furtherJudge.socket, 'round_started');
+  reservedHost.socket.emit('start_round', { room: reservedArtistRoom });
+  await reservedStarted;
 
   const transferred = event(reserveJudge.socket, 'room_snapshot', snapshot =>
     participant(snapshot, 'Reserve Judge').isHost);
