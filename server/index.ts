@@ -1,5 +1,8 @@
 import express from 'express';
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Server, type Socket } from 'socket.io';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -8,6 +11,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { Stroke } from '../src/types/canvas.types.js';
 import { db, initDb } from './db.js';
 import { logSecurityEvent } from './logger.js';
+import { scoreDrawing, validateImage, type ScoreResult } from './scoring.js';
 import {
     SocketRateLimiter,
     sanitizeRoomId,
@@ -71,7 +75,9 @@ const io = new Server(server, {
         origin: ALLOWED_ORIGINS,
         methods: ['GET', 'POST'],
     },
-    maxHttpBufferSize: 1e6, // 1 MB cap on any single socket message.
+    // Canvas snapshots are capped at 5 MB after decoding. Base64 overhead
+    // requires a slightly larger transport ceiling.
+    maxHttpBufferSize: 6 * 1024 * 1024,
 });
 
 // Per-socket event rate limits (token bucket). "draw" is high-frequency during
@@ -82,6 +88,7 @@ const socketLimiter = new SocketRateLimiter({
     start_round: { ratePerSec: 1, burst: 3 },
     cast_vote: { ratePerSec: 5, burst: 10 },
     draw: { ratePerSec: 120, burst: 240 },
+    submit_drawing: { ratePerSec: 2, burst: 4 },
     draw_preview: { ratePerSec: 60, burst: 120 },
     draw_partial: { ratePerSec: 60, burst: 120 },
     undo: { ratePerSec: 10, burst: 20 },
@@ -111,8 +118,10 @@ function durationFromEnv(name: string, fallback: number): number {
 }
 const ROUND_DURATION_MS = durationFromEnv('ROUND_DURATION_MS', process.env.NODE_ENV === 'test' ? 1500 : 60_000);
 const RESULT_DISPLAY_MS = durationFromEnv('RESULT_DISPLAY_MS', process.env.NODE_ENV === 'test' ? 500 : 8_000);
+const AI_SCORING_WINDOW_MS = durationFromEnv('AI_SCORING_WINDOW_MS', process.env.NODE_ENV === 'test' ? 100 : 10_000);
+const AI_VOTER_KEY = '__ai__:system';
 type RoomRole = 'left' | 'right' | 'judge';
-type RoundPhase = 'lobby' | 'drawing' | 'voting' | 'results';
+type RoundPhase = 'lobby' | 'drawing' | 'voting' | 'scoring' | 'results';
 type RoomSource = 'matchmaking' | 'explicit';
 type RoomVisibility = 'public' | 'private';
 const PROMPTS = [
@@ -143,6 +152,9 @@ interface RoomState {
         roundNumber?: number; leftArtist?: { playerId: string; displayName: string } | null;
         rightArtist?: { playerId: string; displayName: string } | null;
         scores?: Array<{ playerId: string; displayName: string; score: number }>;
+        leftScore?: number; rightScore?: number;
+        leftReasoning?: string | null; rightReasoning?: string | null;
+        aiError?: string | null;
     } | null;
     members: Map<string, RoomMember>;
     rotationQueue: string[];
@@ -159,9 +171,13 @@ interface RoomState {
     roundNumber: number;
     roundEndsAt: number | null;
     votes: Map<string, Vote>;
+    drawingSnapshots: Record<Vote, string | null>;
+    aiScores: Record<Vote, ScoreResult | null>;
+    scoringActive: boolean;
     hasStarted: boolean;
     endTimer: NodeJS.Timeout | undefined;
     tickTimer: NodeJS.Timeout | undefined;
+    scoringTimer: NodeJS.Timeout | undefined;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -210,9 +226,13 @@ function createRoom(roomId: string | undefined = undefined, source: RoomSource =
         roundNumber: 0,
         roundEndsAt: null,
         votes: new Map(),
+        drawingSnapshots: { left: null, right: null },
+        aiScores: { left: null, right: null },
+        scoringActive: false,
         hasStarted: false,
         endTimer: undefined,
         tickTimer: undefined,
+        scoringTimer: undefined,
     };
     rooms.set(finalRoomId, room);
     return [finalRoomId, room];
@@ -335,8 +355,10 @@ function rotateArtists(room: RoomState): Set<string> {
 function clearRoundTimers(room: RoomState) {
     if (room.endTimer) clearTimeout(room.endTimer);
     if (room.tickTimer) clearInterval(room.tickTimer);
+    if (room.scoringTimer) clearTimeout(room.scoringTimer);
     room.endTimer = undefined;
     room.tickTimer = undefined;
+    room.scoringTimer = undefined;
 }
 
 function emitRoomState(roomId: string, room: RoomState) {
@@ -383,11 +405,23 @@ function voteStatus(room: RoomState) {
         const member = room.members.get(socketId);
         return member?.role === 'judge' && connected(socketId);
     }).length;
-    return { votesCast: room.votes.size, connectedVotes, eligibleVoters: eligibleVoters(room) };
+    return { votesCast: room.votes.has(AI_VOTER_KEY) ? room.votes.size - 1 : room.votes.size, connectedVotes, eligibleVoters: eligibleVoters(room) };
+}
+
+function voteTally(room: RoomState) {
+    let leftVotes = 0;
+    let rightVotes = 0;
+    for (const [voter, vote] of room.votes) {
+        if (voter === AI_VOTER_KEY) continue;
+        if (vote === 'left') leftVotes += 1;
+        else rightVotes += 1;
+    }
+    return { leftVotes, rightVotes };
 }
 
 function emitVoteStatus(roomId: string, room: RoomState) {
     io.to(roomId).emit('vote_status', voteStatus(room));
+    io.to(roomId).emit('vote_tally', voteTally(room));
 }
 
 function emitRoundStatus(roomId: string, room: RoomState) {
@@ -402,11 +436,51 @@ function emitRoundStatus(roomId: string, room: RoomState) {
     });
 }
 
-function finishRound(roomId: string, room: RoomState) {
-    if (room.phase !== 'voting') return;
+function describeAiError(room: RoomState): string | null {
+    const failures: string[] = [];
+    for (const side of ['left', 'right'] as const) {
+        const result = room.aiScores[side];
+        if (!result) failures.push(`${side}: ${room.drawingSnapshots[side] ? 'not_scored' : 'no_submission'}`);
+        else if (result.error) failures.push(`${side}: ${result.error}`);
+    }
+    return failures.length ? failures.join(', ') : null;
+}
+
+async function scoreSide(roomId: string, room: RoomState, side: Vote, imageBase64: string) {
+    const result = await scoreDrawing({
+        promptText: room.prompt ?? '',
+        drawingBase64: imageBase64,
+        playerId: `${roomId}:${side}`,
+        roomId,
+        side,
+    });
+    if (rooms.get(roomId) !== room || !room.scoringActive) return;
+    room.aiScores[side] = result;
+    if (room.aiScores.left && room.aiScores.right) finishRound(roomId, room);
+}
+
+function beginScoring(roomId: string, room: RoomState) {
+    if (room.phase !== 'voting' || room.scoringActive) return;
     clearRoundTimers(room);
+    room.phase = 'scoring';
+    room.scoringActive = true;
+    room.roundEndsAt = Date.now() + AI_SCORING_WINDOW_MS;
+    emitRoundStatus(roomId, room);
+    io.to(roomId).emit('request_drawings', { room: roomId, deadline: room.roundEndsAt });
+    room.scoringTimer = setTimeout(() => finishRound(roomId, room), AI_SCORING_WINDOW_MS);
+}
+
+function finishRound(roomId: string, room: RoomState) {
+    if (room.phase !== 'scoring') return;
+    clearRoundTimers(room);
+    room.scoringActive = false;
     room.phase = 'results';
     room.roundEndsAt = null;
+
+    const leftScore = room.aiScores.left?.score ?? 0;
+    const rightScore = room.aiScores.right?.score ?? 0;
+    if (leftScore > rightScore) room.votes.set(AI_VOTER_KEY, 'left');
+    else if (rightScore > leftScore) room.votes.set(AI_VOTER_KEY, 'right');
 
     let leftVotes = 0;
     let rightVotes = 0;
@@ -414,7 +488,9 @@ function finishRound(roomId: string, room: RoomState) {
         if (vote === 'left') leftVotes += 1;
         else rightVotes += 1;
     }
-    const winner: Vote | 'tie' = leftVotes === rightVotes ? 'tie' : leftVotes > rightVotes ? 'left' : 'right';
+    const winner: Vote | 'tie' = leftVotes === rightVotes
+        ? leftScore === rightScore ? 'tie' : leftScore > rightScore ? 'left' : 'right'
+        : leftVotes > rightVotes ? 'left' : 'right';
     const leftArtist = [...room.members.values()].find((member) => member.role === 'left');
     const rightArtist = [...room.members.values()].find((member) => member.role === 'right');
     const winningArtist = winner === 'left' ? leftArtist : winner === 'right' ? rightArtist : undefined;
@@ -427,6 +503,11 @@ function finishRound(roomId: string, room: RoomState) {
         leftArtist: leftArtist ? { playerId: leftArtist.playerId, displayName: leftArtist.displayName } : null,
         rightArtist: rightArtist ? { playerId: rightArtist.playerId, displayName: rightArtist.displayName } : null,
         scores: scoreSnapshot(room),
+        leftScore,
+        rightScore,
+        leftReasoning: room.aiScores.left?.reasoning ?? null,
+        rightReasoning: room.aiScores.right?.reasoning ?? null,
+        aiError: describeAiError(room),
     };
     room.roundEndsAt = displayUntil;
     io.to(roomId).emit('round_ended', room.result);
@@ -440,6 +521,8 @@ function finishRound(roomId: string, room: RoomState) {
         room.result = null;
         room.roundEndsAt = null;
         room.votes.clear();
+        room.drawingSnapshots = { left: null, right: null };
+        room.aiScores = { left: null, right: null };
         emitVoteStatus(roomId, room);
         room.historyLeft = [];
         room.historyRight = [];
@@ -473,6 +556,9 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     room.result = null;
     room.hasStarted = true;
     room.votes.clear();
+    room.drawingSnapshots = { left: null, right: null };
+    room.aiScores = { left: null, right: null };
+    room.scoringActive = false;
     emitVoteStatus(roomId, room);
     room.historyLeft = [];
     room.historyRight = [];
@@ -490,19 +576,22 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
         room.phase = 'voting';
         room.roundEndsAt = Date.now() + VOTING_DURATION_MS;
         io.to(roomId).emit('round_status', { phase: room.phase, endsAt: room.roundEndsAt, prompt: room.prompt, result: null, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
-        room.endTimer = setTimeout(() => finishRound(roomId, room), VOTING_DURATION_MS);
+        room.endTimer = setTimeout(() => beginScoring(roomId, room), VOTING_DURATION_MS);
     }, ROUND_DURATION_MS);
     return { ok: true };
 }
 
 function cancelRound(roomId: string, room: RoomState, reason: 'artist_disconnected' | 'artist_left', emitSnapshot = true) {
-    if (room.phase !== 'drawing' && room.phase !== 'voting') return;
+    if (room.phase !== 'drawing' && room.phase !== 'voting' && room.phase !== 'scoring') return;
     clearRoundTimers(room);
     room.phase = 'lobby';
     room.prompt = null;
     room.result = null;
     room.roundEndsAt = null;
     room.votes.clear();
+    room.drawingSnapshots = { left: null, right: null };
+    room.aiScores = { left: null, right: null };
+    room.scoringActive = false;
     room.historyLeft = [];
     room.historyRight = [];
     room.indexLeft = -1;
@@ -708,6 +797,7 @@ function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: Ro
         scores: scoreSnapshot(room),
     });
     socket.emit('vote_status', voteStatus(room));
+    socket.emit('vote_tally', voteTally(room));
     socket.emit('room_snapshot', roomSnapshot(roomId, room));
     socket.emit('lobby_state', roomSnapshot(roomId, room));
 }
@@ -840,6 +930,29 @@ io.on('connection', (socket) => {
             left: { history: roomState.historyLeft, index: roomState.indexLeft },
             right: { history: roomState.historyRight, index: roomState.indexRight },
         });
+    });
+
+    socket.on('submit_drawing', (data: { room: string; side: Vote; imageBase64: string }) => {
+        if (!allowSocketEvent(socket, 'submit_drawing')) return;
+        const roomId = sanitizeRoomId(data?.room);
+        if (!roomId || (data?.side !== 'left' && data?.side !== 'right')) return;
+        const room = rooms.get(roomId);
+        if (!room || room.phase !== 'scoring' || !room.scoringActive) return;
+        if (room.members.get(socket.id)?.role !== data.side) return;
+        if (room.drawingSnapshots[data.side] !== null) return;
+
+        const imageBase64 = typeof data.imageBase64 === 'string' ? data.imageBase64 : '';
+        const validation = validateImage(imageBase64);
+        if (!validation.ok) {
+            logSecurityEvent({
+                event: 'invalid_input',
+                source: socket.id,
+                details: { socketEvent: 'submit_drawing', reason: validation.reason, side: data.side },
+            });
+            return;
+        }
+        room.drawingSnapshots[data.side] = imageBase64;
+        void scoreSide(roomId, room, data.side, imageBase64);
     });
 
     const relayPreview = (eventName: 'draw_preview' | 'draw_partial', data: unknown) => {
@@ -1171,6 +1284,21 @@ router.get("/api/stats", async (req, res) => {
 
 app.use(router);
 
+// In the production build this process also serves Vite's output, keeping the
+// app, API, and Socket.IO on one origin. The compiled entry lives at
+// server/dist/server/index.js, three levels below the repository's dist/.
+const moduleDir = dirname(fileURLToPath(import.meta.url));
+const clientDir = resolve(moduleDir, '../../../dist');
+const clientIndexHtml = join(clientDir, 'index.html');
+const staticFrontendEnabled = existsSync(clientIndexHtml);
+if (staticFrontendEnabled) {
+    app.use(express.static(clientDir));
+    app.use((req, res, next) => {
+        if (req.method !== 'GET' || req.path.startsWith('/api/')) return next();
+        res.sendFile(clientIndexHtml);
+    });
+}
+
 // Unknown routes: log and return a generic 404 (no route enumeration hints).
 app.use((req, res) => {
     logSecurityEvent({
@@ -1198,7 +1326,12 @@ app.use((err: unknown, req: express.Request, res: express.Response, _next: expre
 (async () => {
     try {
         await initDb();
-        server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+        server.listen(PORT, () => {
+            console.log(`Server running on port ${PORT}`);
+            console.log(staticFrontendEnabled
+                ? `Serving static frontend from ${clientDir}`
+                : `Static frontend disabled (no index.html at ${clientIndexHtml}); API and websockets only`);
+        });
     } catch (err) {
         console.error("Failed to initialize DB:", err);
         process.exit(1);

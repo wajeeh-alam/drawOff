@@ -8,14 +8,15 @@
     "dev:frontend": "vite",
     "dev:socket": "npm --prefix server run dev",
     "build": "tsc -b && vite build",
+    "build:server": "npm --prefix server run build",
+    "build:all": "npm run build && npm run build:server",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node tests/canvas.mjs && node tests/multiplayer.mjs && node tests/multiplayer-retained-vote.mjs && node tests/multiplayer-expiry.mjs"
+    "test": "node tests/canvas.mjs && node tests/multiplayer.mjs && node tests/multiplayer-retained-vote.mjs && node tests/multiplayer-expiry.mjs && node tests/multiplayer-ai.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.17.4",
     "@tailwindcss/vite": "^4.3.0",
-    "better-sqlite3": "^11.9.1",
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "lucide-react": "^1.23.0",
