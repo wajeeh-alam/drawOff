@@ -18,11 +18,11 @@ const TUTORIAL = [
     },
     {
         title: "2. Compete",
-        description: "Use your mouse or touch-screen to draw before time expires! Beat your opponent by drawing it better AND faster."
+        description: "Both artists get the same word and 60 seconds. Use your mouse or touch-screen to draw it better than your opponent."
     },
     {
-        title: "3. Cast Your Guess",
-        description: "Judging? Type your guesses in as fast as possible! Vote on the best drawing w/ others!"
+        title: "3. Vote",
+        description: "Judging? Pick the better drawing before the 15 seconds run out. Both artists drew the same word."
     },
     {
         title: "4. Climb The Leaderboard",
