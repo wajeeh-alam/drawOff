@@ -48,7 +48,10 @@ try {
   a.socket.emit('start_round', { room });
   await started;
   await voting;
+  // Wait for the server to count the vote; disconnecting at once can drop the packet.
+  const counted = event(c.socket, 'vote_tally', tally => tally.leftVotes === 1);
   c.socket.emit('cast_vote', { room, vote: 'left' });
+  await counted;
   const ended = event(a.socket, 'round_ended', result => result.leftVotes === 1 && result.rightVotes === 0);
   c.socket.disconnect();
   const result = await ended;

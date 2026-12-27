@@ -45,7 +45,10 @@ try {
   a.socket.emit('start_round', { room }); await started;
   await voting;
   const received = event(d.socket, 'vote_status', status => status.votesCast === 1 && status.connectedVotes === 1 && status.eligibleVoters === 2);
+  // Wait for the server to count the vote; disconnecting at once can drop the packet.
+  const counted = event(c.socket, 'vote_tally', tally => tally.leftVotes === 1);
   c.socket.emit('cast_vote', { room, vote: 'left' });
+  await counted;
   assert.deepEqual(await received, { votesCast: 1, connectedVotes: 1, eligibleVoters: 2 });
   const expired = event(d.socket, 'vote_status', status => status.votesCast === 0 && status.connectedVotes === 0 && status.eligibleVoters === 1);
   const ended = event(a.socket, 'round_ended', result => result.leftVotes === 0 && result.rightVotes === 0);
