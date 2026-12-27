@@ -1,6 +1,6 @@
 import express from 'express';
 import { createServer } from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server, type Socket } from 'socket.io';
@@ -1376,10 +1376,14 @@ const clientDir = resolve(moduleDir, '../../../dist');
 const clientIndexHtml = join(clientDir, 'index.html');
 const staticFrontendEnabled = existsSync(clientIndexHtml);
 if (staticFrontendEnabled) {
-    app.use(express.static(clientDir));
+    // Link previews need an absolute image URL, so invite links shared in chat
+    // apps show the card. CORS_ORIGIN already names the public origin.
+    const indexHtml = readFileSync(clientIndexHtml, 'utf8')
+        .replace('content="/og.png"', () => `content="${ALLOWED_ORIGINS[0] ?? ''}/og.png"`);
+    app.use(express.static(clientDir, { index: false }));
     app.use((req, res, next) => {
         if (req.method !== 'GET' || req.path.startsWith('/api/')) return next();
-        res.sendFile(clientIndexHtml);
+        res.type('html').send(indexHtml);
     });
 }
 

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en" style="background:#292657">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>drawOff, the drawing duel</title>
+<meta name="description" content="Two artists. Same word. Sixty seconds.">
+<meta name="theme-color" content="#292657">
+<meta property="og:title" content="drawOff, the drawing duel">
+<meta property="og:description" content="Two artists. Same word. Sixty seconds.">
+<link rel="icon" href="/sword.png">
+<meta property="og:image" content="/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+@font-face{font-family:'Sofia Sans Extra Condensed';font-weight:800;font-display:swap;src:url(/fonts/sofia-sans-extra-condensed-latin-800-normal.woff2)}
+@font-face{font-family:'Sofia Sans';font-weight:400;font-display:swap;src:url(/fonts/sofia-sans-latin-400-normal.woff2)}
+@font-face{font-family:'Sofia Sans';font-weight:600;font-display:swap;src:url(/fonts/sofia-sans-latin-600-normal.woff2)}
+@font-face{font-family:'Gochi Hand';font-weight:400;font-display:swap;src:url(/fonts/gochi-hand-latin-400-normal.woff2)}
+
+</style>
+<style>
+@media(max-width:380px){h2{font-size:43px!important}#win{font-size:84px!important}}
+/* Tokens are drawOff's own (src/index.css). The raspberry is the sword's blade. */
+:root{--ground:#292657;--ink:238 242 255;--fill:#4a64cf;--on-fill:#fff;--edge:200 212 255;--ring:20 26 70;--radius:0px;--text:'Sofia Sans',system-ui,sans-serif;
+--display:'Sofia Sans Extra Condensed','Arial Narrow',Impact,sans-serif;--paper:#f7f7ff;--m:clamp(20px,3vw,44px);--cut:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:rgb(var(--ink));font:400 16px/1.5 var(--text);overflow-x:clip}
+::selection{background:#a99cf2;color:#0f1226}
+h1,h2,p{margin:0}
+h1,h2{font:800 clamp(52px,min(9.2vw,15vh),148px)/.94 var(--display);letter-spacing:-.012em;text-wrap:balance}
+#track{position:relative;height:1420vh}
+#stage{position:sticky;top:0;height:100vh;height:100svh;overflow:clip}
+.land{position:absolute;width:1px;height:1px}
+.off{visibility:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.btn {
+  position: relative; display: inline-flex; vertical-align: middle; align-items: center; justify-content: center; gap: 10px;
+  height: 48px; padding: 0 20px; border: 0; border-radius: var(--radius);
+  font: 600 15px/1 var(--text); letter-spacing: -.005em; white-space: nowrap; text-decoration: none; cursor: pointer;
+  transition: transform .18s cubic-bezier(.2,.7,.2,1), box-shadow .25s, background-color .18s;
+  text-align: center;
+}
+.btn svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.btn small { font: 500 13px/1 var(--text); opacity: .72; padding-left: 10px; border-left: 1px solid color-mix(in srgb, currentColor 30%, transparent); }
+.btn:active { transform: translateY(1px) scale(.985); }
+.btn:focus-visible, .nav a:focus-visible { outline: 2px solid rgb(var(--ink)); outline-offset: 2px; }
+.btn[disabled], .btn[aria-disabled=true] { opacity: .45; pointer-events: none; }
+
+.btn-main {
+  color: var(--on-fill);
+  background: linear-gradient(rgb(255 255 255/.16), rgb(255 255 255/0) 55%, rgb(0 0 0/.08)), var(--fill);
+  box-shadow: 0 0 0 1px rgb(var(--ring)/.55), inset 0 1px 0 rgb(var(--edge)/.6), 0 1px 2px rgb(0 0 0/.3), 0 10px 24px -10px rgb(0 0 0/.45);
+}
+.btn-main:active { box-shadow: 0 0 0 1px rgb(var(--ring)/.7), inset 0 2px 4px rgb(0 0 0/.22), 0 1px 1px rgb(0 0 0/.2); }
+.btn-quiet { color: rgb(var(--ink)); background: rgb(var(--ink)/.07); box-shadow: inset 0 0 0 1px rgb(var(--ink)/.1); }
+.btn { isolation: isolate; }
+@media (hover: hover) {
+  .btn:hover { transform: translateY(-2px); }
+  .btn:hover:active { transform: translateY(1px) scale(.985); }
+  .btn-main:hover { box-shadow: 0 0 0 1px rgb(var(--ring)/.6), inset 0 1px 0 rgb(var(--edge)/.85), 0 1px 2px rgb(0 0 0/.3), 0 16px 34px -10px rgb(0 0 0/.45); }
+  .btn-quiet:hover { background: rgb(var(--ink)/.1); }
+  .btn:hover svg .go { animation: go .45s cubic-bezier(.22,1,.36,1); }
+  .nav .links a:hover { color: rgb(var(--ink)); }
+}
+@keyframes go { 0% { transform: none; } 45% { transform: translateY(3px); } 100% { transform: none; } }
+
+
+.btn{border-radius:0;clip-path:var(--cut);box-shadow:none!important}
+.btn-main{box-shadow:inset 0 1px 0 rgb(var(--edge)/.55)!important}
+.btn-main:hover{background-color:#5872dd}
+.btn:focus-visible{outline:0;box-shadow:inset 0 0 0 3px #fff!important}
+a:focus-visible,[tabindex]:focus-visible{outline:3px solid #a99cf2;outline-offset:3px}
+</style>
+</head>
+<body>
+<style>
+.bar{position:fixed;z-index:30;inset:0 0 auto;height:72px;padding:0 var(--m);display:flex;align-items:center;gap:8px;pointer-events:none}
+.bar>*{pointer-events:auto}
+.brand{font:800 32px/44px var(--display);color:inherit;text-decoration:none;margin-right:auto}
+.brand b{color:#b9aefa}
+.bar .quiet{color:inherit;font:600 15px/44px var(--text);padding:0 14px;text-decoration:none;text-underline-offset:5px}
+.quiet:hover{text-decoration:underline}
+.bar .btn{height:44px;transition:opacity .25s,visibility .25s,transform .18s,background-color .18s}
+.bar .btn.gone{opacity:0;visibility:hidden}
+</style>
+<header class="bar"><a class="brand" href="/">draw<b>Off</b></a><a class="quiet" href="https://github.com/wajeeh-alam/drawOff">GitHub</a><a class="btn btn-main" id="go" href="#draw">Start drawing</a></header>
+
+<main id="track">
+<style>
+.paper{position:absolute;left:0;top:0;width:800px;height:600px;transform-origin:0 0;will-change:transform;cursor:pointer}
+.paper::before{content:'';position:absolute;inset:0;translate:0 14px;background:#0b0d1e;opacity:.55;clip-path:var(--c)}
+.paper canvas{position:absolute;inset:0;width:100%;height:100%;background:var(--paper);clip-path:var(--c)}
+#pL{--c:polygon(0 0,100% 0,100% 88%,91% 100%,0 100%)}
+#pR{--c:polygon(0 0,100% 0,100% 100%,9% 100%,0 88%)}
+.paper.pad{cursor:crosshair;touch-action:none}
+.crown{position:absolute;left:50%;bottom:calc(100% - 78px);width:300px;translate:-50% 0;overflow:visible;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.tag{position:absolute;left:0;top:0;height:30px;display:flex;align-items:center;gap:10px;font:600 15px/30px var(--text);white-space:nowrap;pointer-events:none;transition:opacity .2s}
+.tag span{opacity:.8;font-weight:400}
+.chip{position:absolute;left:0;top:0;padding:0 11px;font:600 13px/28px var(--text);background:#d9d3ff;color:#1b1840;pointer-events:none;clip-path:polygon(8px 0,100% 0,100% 100%,0 100%,0 8px)}
+.chip.you{background:#a3123f;color:#fff}
+.cap{position:absolute;left:var(--m);top:84px;max-width:calc(100vw - 2*var(--m) - var(--ck,0px));transition:opacity .22s,translate .5s cubic-bezier(.22,1,.36,1),visibility .22s;opacity:0;visibility:hidden;translate:0 24px;z-index:6}
+.cap.on{opacity:1;visibility:visible;translate:0 0}
+.clocked{--ck:clamp(130px,17vw,260px)}
+#clock{position:absolute;right:var(--m);top:84px;text-align:right;z-index:6;transition:opacity .22s,visibility .22s}
+#clock b{display:block;font:800 clamp(72px,min(12vw,19vh),190px)/.8 var(--display);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#clock span{display:block;margin-top:10px;font:600 14px/1.3 var(--text);opacity:.85}
+#clock.gone{opacity:0;visibility:hidden}
+</style>
+<i class="land" id="top"></i><i class="land" data-at="2.3" id="duel"></i><i class="land" data-at="13.2" id="draw"></i>
+<div id="stage">
+  <div class="paper" id="pL" tabindex="0" role="button" aria-label="Nova’s drawing. Press to replay it."><canvas></canvas></div>
+  <div class="paper" id="pR" tabindex="0" role="button" aria-label="Pip’s drawing. Press to replay it."><canvas></canvas></div>
+  <div class="tag" id="tL"><b>Nova</b><span></span></div>
+  <div class="tag" id="tR"><b>Pip</b><span></span></div>
+
+  <style>
+  #hero{top:80px;right:var(--m);max-width:none;z-index:6}
+  #hero h1{font-size:min(9.7vw,24vh);white-space:nowrap;line-height:.86;margin-left:-.02em}
+  #hero h1 span{display:inline-block;overflow:clip;padding-top:.06em;vertical-align:top}#hero h1 i{display:inline-block;font-style:normal}
+  #hero p{font-size:clamp(17px,1.5vw,21px);margin-top:14px}
+  @keyframes open-up{from{translate:0 105%}}
+  @keyframes open-in{from{opacity:0;translate:0 12px}}
+  .first #hero h1 i{animation:open-up .8s calc(.35s + var(--i)*.14s) cubic-bezier(.22,1,.36,1) backwards}
+  .first #hero p{animation:open-in .6s .95s backwards}.first .bar>*{animation:open-in .5s 1.2s backwards}
+  @media(max-width:760px){#hero h1{font-size:min(15.6vw,15vh)}#hero h1 span{display:block;width:max-content}#hero p{max-width:19em}}
+  </style>
+  <div class="cap on" id="hero" data-s="-1 .55"><h1 aria-label="Draw fast. Vote out the trash."><span aria-hidden="true"><i style="--i:0">Draw fast.&nbsp;</i></span><span aria-hidden="true"><i style="--i:1">Vote out the trash.</i></span></h1><p>Two artists. Same word. Sixty seconds.</p></div>
+  <h2 class="cap clocked" data-s=".95 1.65">You both get “Bunny.”</h2>
+  <h2 class="cap clocked" data-s="1.75 2.85">They see every stroke.</h2>
+  <h2 class="cap clocked" data-s="2.95 3.65">Time’s up. Pens down.</h2>
+  <h2 class="cap" data-s="3.75 4.72">Now, no being polite.</h2>
+  <h2 class="cap clocked" data-s="4.85 6.25" id="voteCap">Pip leads. Your vote?</h2>
+
+  <style>
+  .vote{position:absolute;left:0;top:0;z-index:7;opacity:0;visibility:hidden;transition:opacity .2s,visibility .2s}
+  .vote.on{opacity:1;visibility:visible}
+  .vote .btn{background-color:#292657;color:#fff;transition:background-color .18s,transform .18s}
+  .vote .btn:hover{background-color:#4a3f9e}
+  .vote .btn[aria-pressed=true]{background-color:#a3123f}
+  .score{position:absolute;left:0;top:0;transition:opacity .25s,visibility .25s;opacity:0;visibility:hidden}
+  .score.on{opacity:1;visibility:visible}
+  .score b{display:block;font:800 clamp(76px,min(11vw,18vh),168px)/.82 var(--display);font-variant-numeric:tabular-nums}
+  .score p{font-size:clamp(15px,1.3vw,18px);line-height:1.4;margin-top:10px;max-width:25em;opacity:.9}
+  @media(min-width:761px){.score{display:flex;gap:20px;align-items:center}.score p{margin:0}}
+  </style>
+  <div class="vote" id="vL"><button class="btn" aria-pressed="false">Vote for Nova</button></div>
+  <div class="vote" id="vR"><button class="btn" aria-pressed="false">Vote for Pip</button></div>
+  <h2 class="cap" data-s="6.45 7.7" id="aiCap">The AI breaks the tie.</h2>
+  <div class="score" id="sL"><b>0</b><p>Ears, nose and carrot read at once. Clearly a bunny.</p></div>
+  <div class="score" id="sR"><b>0</b><p>Long ears say bunny. The sword says otherwise.</p></div>
+
+  <style>
+  #win{top:auto;bottom:calc(7vh + 4px);font-size:clamp(76px,min(16vw,29vh),300px);line-height:.8;width:min-content;z-index:4}
+  @media(max-width:760px){#win{bottom:auto;top:92px;width:auto}#delta{top:196px;bottom:auto}}
+  #delta{top:auto;bottom:calc(7vh - 44px);font:600 clamp(18px,1.8vw,26px)/1.2 var(--text);z-index:5}
+  .seat{position:absolute;left:0;top:0;background:#3a3486;clip-path:polygon(0 0,100% 0,100% calc(100% - 22px),calc(100% - 22px) 100%,0 100%);padding:clamp(10px,1.4vw,22px);font:800 clamp(30px,4.6vw,76px)/.9 var(--display)}
+  .seat small{display:block;font:600 14px/1.4 var(--text);opacity:.85}
+  .seat.free{background:#a3123f}
+  </style>
+  <h2 class="cap" id="win" data-s="7.95 9.1"></h2>
+  <p class="cap" id="delta" data-s="8.3 9.1">+20 rating</p>
+  <h2 class="cap" data-s="9.35 10.65">Eight seats. One link.</h2>
+  <div id="seats" aria-label="Two artists and six judges"></div>
+
+  <style>#back{position:absolute;z-index:7;left:var(--m);bottom:9vh;opacity:0;visibility:hidden;transition:opacity .2s,visibility .2s}#back.on{opacity:1;visibility:visible}
+  #lost{max-width:min(36vw,5em)}@media(max-width:760px){#lost{max-width:calc(100vw - 180px)}#back{bottom:40px}}</style>
+  <h2 class="cap" id="lost" data-s="10.95 12.3">Lose signal, keep your seat.</h2>
+  <div id="back"><button class="btn btn-quiet">Reconnect as a judge</button></div>
+
+  <style>
+  .end{position:absolute;z-index:7;left:0;top:0;opacity:0;visibility:hidden;transition:opacity .25s,visibility .25s}.end.on{opacity:1;visibility:visible}
+  #tools{display:flex;gap:0;align-items:center;flex-wrap:nowrap}
+  #tools .ink{width:44px;height:44px;border:0;padding:9px;background:var(--paper);cursor:pointer}
+  #tools .ink i{display:block;width:100%;height:100%;background:var(--c);clip-path:polygon(0 0,100% 0,100% 72%,72% 100%,0 100%);transition:scale .18s}
+  #tools .ink:hover i{scale:1.12}#tools .ink[aria-pressed=true] i{scale:1.36}
+  #tools .ink:focus-visible{outline:3px solid #fff;outline-offset:-3px}
+  #tools .btn{height:44px;padding:0 14px;margin-left:6px}
+  #out p{font-size:clamp(16px,1.35vw,19px);margin-bottom:16px;max-width:22em}
+  footer{position:absolute;right:var(--m);bottom:14px;font-size:13px;opacity:.8;transition:opacity .2s}
+  @media(max-width:760px){#out p{margin-bottom:10px;font-size:15px}#tools{gap:0}#tools .btn{padding:0 10px;margin-left:4px}#tools .ink{width:38px;padding:7px}}@media(max-width:380px){#tools .ink{width:32px;padding:5px}}
+  </style>
+  <h2 class="cap clocked" id="yours" data-s="12.75 99">Now beat that bunny.</h2>
+  <div class="end" id="tools" role="group" aria-label="Drawing tools"></div>
+  <div class="end" id="out"><p id="say">Start drawing and the clock starts too.</p><a class="btn btn-main" href="/">Play a real round</a></div>
+  <footer class="end" id="foot" style="left:auto;top:auto">Nova, Pip and their judges are a sample round, AI score included.</footer>
+  <div id="clock" class="gone" aria-hidden="true"><b>41</b><span></span></div>
+</div>
+</main>
+
+<script src="/duel.js"></script>
+</body>
+</html>
