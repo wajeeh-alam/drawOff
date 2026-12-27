@@ -11,6 +11,8 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { Stroke } from '../src/types/canvas.types.js';
 import { db, initDb } from './db.js';
 import { logSecurityEvent } from './logger.js';
+import { pickRoom, START_RATING, type Outcome } from './elo.js';
+import { getLeaderboard, getRating, hashPlayerKey, recordMatch, type RatedArtist, type RatingChange } from './rating.js';
 import { scoreDrawing, validateImage, type ScoreResult } from './scoring.js';
 import {
     SocketRateLimiter,
@@ -142,7 +144,13 @@ interface RoomMember {
     displayName: string;
     score: number;
     joinedAt: number;
+    /** Hashed player key. Never sent to clients. */
+    ratingKey: string | null;
+    /** Null until loaded, and always null in private rooms, which are unrated. */
+    rating: number | null;
 }
+
+interface RatedRound { matchId: string; left: RatedArtist; right: RatedArtist }
 
 interface RoomState {
     prompt: string | null;
@@ -155,7 +163,11 @@ interface RoomState {
         leftScore?: number; rightScore?: number;
         leftReasoning?: string | null; rightReasoning?: string | null;
         aiError?: string | null;
+        rated?: boolean;
+        ratings?: RatingChange[];
     } | null;
+    /** Set while a round that can change ratings is in progress. */
+    ratedRound: RatedRound | null;
     members: Map<string, RoomMember>;
     rotationQueue: string[];
     lastRoundArtists: string[];
@@ -211,6 +223,7 @@ function createRoom(roomId: string | undefined = undefined, source: RoomSource =
         prompt: null,
         lastPromptIndex: null,
         result: null,
+        ratedRound: null,
         members: new Map(),
         rotationQueue: [],
         lastRoundArtists: [],
@@ -352,6 +365,55 @@ function rotateArtists(room: RoomState): Set<string> {
     return changedMembers;
 }
 
+function roomRating(room: RoomState): number {
+    const ratings = [...room.members.values()].map((member) => member.rating ?? START_RATING);
+    return ratings.length ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length : START_RATING;
+}
+
+/** Public rounds are rated when both artists have distinct player keys. */
+function ratedRoundFor(room: RoomState): RatedRound | null {
+    if (room.visibility !== 'public') return null;
+    const artist = (side: Vote): RatedArtist | null => {
+        const member = [...room.members.values()].find((candidate) => candidate.role === side);
+        return member?.ratingKey ? { key: member.ratingKey, playerId: member.playerId, displayName: member.displayName } : null;
+    };
+    const [left, right] = [artist('left'), artist('right')];
+    return left && right && left.key !== right.key ? { matchId: randomUUID(), left, right } : null;
+}
+
+/** Store the outcome and announce it. A database failure never blocks play. */
+function settleRating(roomId: string, room: RoomState, outcome: Outcome, forfeit = false) {
+    const round = room.ratedRound;
+    if (!round) return;
+    room.ratedRound = null;
+    const result = room.result;
+    recordMatch(round.matchId, round.left, round.right, outcome).then((ratings) => {
+        for (const change of ratings) {
+            const member = [...room.members.values()].find((candidate) => candidate.playerId === change.playerId);
+            if (member) member.rating = change.rating;
+        }
+        if (result) result.ratings = ratings;
+        if (rooms.get(roomId) !== room) return;
+        io.to(roomId).emit('rating_update', { roundNumber: room.roundNumber, forfeit, ratings });
+        emitLobbySnapshot(roomId, room);
+    }).catch((error: unknown) => {
+        console.error('Failed to record rating:', error instanceof Error ? error.message : error);
+    });
+}
+
+function loadRating(roomId: string, room: RoomState, member: RoomMember) {
+    if (room.visibility !== 'public' || !member.ratingKey) return;
+    getRating(member.ratingKey).then(({ rating }) => {
+        if (member.rating !== null || rooms.get(roomId) !== room) return;
+        const current = [...room.members.values()].find((candidate) => candidate.playerId === member.playerId);
+        if (!current || current.rating !== null) return;
+        current.rating = rating;
+        emitLobbySnapshot(roomId, room);
+    }).catch((error: unknown) => {
+        console.error('Failed to load rating:', error instanceof Error ? error.message : error);
+    });
+}
+
 function clearRoundTimers(room: RoomState) {
     if (room.endTimer) clearTimeout(room.endTimer);
     if (room.tickTimer) clearInterval(room.tickTimer);
@@ -375,6 +437,7 @@ function roomSnapshot(roomId: string, room: RoomState) {
         displayName: member.displayName,
         role: member.role,
         score: member.score,
+        rating: member.rating,
         connected: connected(id),
         isHost: room.hostId === id,
     }));
@@ -508,9 +571,13 @@ function finishRound(roomId: string, room: RoomState) {
         leftReasoning: room.aiScores.left?.reasoning ?? null,
         rightReasoning: room.aiScores.right?.reasoning ?? null,
         aiError: describeAiError(room),
+        // With no votes and no AI verdict nobody judged the round.
+        rated: room.ratedRound !== null && room.votes.size > 0,
     };
     room.roundEndsAt = displayUntil;
     io.to(roomId).emit('round_ended', room.result);
+    if (room.result.rated) settleRating(roomId, room, winner);
+    room.ratedRound = null;
     // Keep standings canonical during the reveal without mutating roles.
     emitLobbySnapshot(roomId, room);
 
@@ -555,6 +622,7 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     room.prompt = nextPrompt(room);
     room.result = null;
     room.hasStarted = true;
+    room.ratedRound = ratedRoundFor(room);
     room.votes.clear();
     room.drawingSnapshots = { left: null, right: null };
     room.aiScores = { left: null, right: null };
@@ -581,8 +649,14 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     return { ok: true };
 }
 
-function cancelRound(roomId: string, room: RoomState, reason: 'artist_disconnected' | 'artist_left', emitSnapshot = true) {
+function cancelRound(roomId: string, room: RoomState, reason: 'artist_disconnected' | 'artist_left', leaverId: string, emitSnapshot = true) {
     if (room.phase !== 'drawing' && room.phase !== 'voting' && room.phase !== 'scoring') return;
+    // Live tallies show who is losing, so quitting after the drawings are done
+    // counts as a loss. Leaving mid-drawing cancels the round without a rating.
+    if (room.ratedRound && room.phase !== 'drawing') {
+        settleRating(roomId, room, room.ratedRound.left.playerId === leaverId ? 'right' : 'left', true);
+    }
+    room.ratedRound = null;
     clearRoundTimers(room);
     room.phase = 'lobby';
     room.prompt = null;
@@ -624,7 +698,7 @@ function removeMember(roomId: string, socketId: string, reason: 'artist_left' | 
     room.votes.delete(socketId);
     socketRooms.delete(socketId);
     if (room.hostId === socketId) room.hostId = null;
-    if (member.role === 'left' || member.role === 'right') cancelRound(roomId, room, reason, false);
+    if (member.role === 'left' || member.role === 'right') cancelRound(roomId, room, reason, member.playerId, false);
     transferHost(room);
     const changedMembers = reconcileLobbyRoles(room);
     emitRoleAssignments(roomId, room, changedMembers);
@@ -645,7 +719,7 @@ function handleDisconnect(roomId: string, socketId: string) {
     const artist = member.role === 'left' || member.role === 'right';
     const vacatedRole = member.role;
     const changedMembers = new Set<string>();
-    if (artist) cancelRound(roomId, room, 'artist_disconnected', false);
+    if (artist) cancelRound(roomId, room, 'artist_disconnected', member.playerId, false);
     // In the lobby an offline artist seat may be filled immediately, but the
     // disconnected member stays in the room for the reconnect grace period.
     if (room.phase === 'lobby' && artist) {
@@ -740,6 +814,8 @@ async function admit(socket: Socket, roomId: string, displayName: string | null)
         displayName: displayName ?? `Player ${room.nextMemberNumber++}`,
         score: 0,
         joinedAt: Date.now(),
+        ratingKey: hashPlayerKey(asRecord(socket.handshake.auth)?.playerKey),
+        rating: null,
     }); // Reserve before yielding to the adapter.
     room.rotationQueue.push(room.members.get(socket.id)!.playerId);
     if (!room.hostId) room.hostId = socket.id;
@@ -761,7 +837,9 @@ async function admit(socket: Socket, roomId: string, displayName: string | null)
         }
         throw error;
     }
-    return { ok: true as const, roomId, role: room.members.get(socket.id)?.role ?? role, room };
+    const admitted = room.members.get(socket.id);
+    if (admitted) loadRating(roomId, room, admitted);
+    return { ok: true as const, roomId, role: admitted?.role ?? role, room };
 }
 
 function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: RoomState) {
@@ -831,12 +909,14 @@ io.on('connection', (socket) => {
 
     socket.on('find_match', async (data?: unknown) => {
         if (!allowSocketEvent(socket, 'find_match')) return;
+        const { rating } = await getRating(hashPlayerKey(asRecord(socket.handshake.auth)?.playerKey))
+            .catch(() => ({ rating: START_RATING }));
+        if (!socket.connected) return;
         await withAdmissionLock(async () => {
-            // Descending count deliberately fills 4/5 before 3/5, etc.
-            const candidate = [...rooms.entries()]
+            const open = [...rooms.entries()]
                 .filter(([, room]) => room.visibility === 'public' && room.members.size < ROOM_CAPACITY)
-                .sort(([, a], [, b]) => b.members.size - a.members.size)[0];
-            const roomId = candidate?.[0] ?? createRoom(undefined, 'matchmaking')[0];
+                .map(([id, room]) => ({ id, size: room.members.size, rating: roomRating(room) }));
+            const roomId = pickRoom(open, rating) ?? createRoom(undefined, 'matchmaking')[0];
             const result = await admit(socket, roomId, requestedDisplayName(socket, data));
             if (result.ok) {
                 emitAssignment(socket, result.roomId, result.role, result.room);
@@ -1280,6 +1360,10 @@ router.post("/api/stats/session/end", async (req, res) => {
 router.get("/api/stats", async (req, res) => {
     await pruneInactive();
     return res.json(await getStats());
+});
+
+router.get('/api/leaderboard', async (_req, res) => {
+    res.json({ players: await getLeaderboard() });
 });
 
 app.use(router);

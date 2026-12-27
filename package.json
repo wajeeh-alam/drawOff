@@ -12,7 +12,7 @@
     "build:all": "npm run build && npm run build:server",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node tests/canvas.mjs && node tests/multiplayer.mjs && node tests/multiplayer-retained-vote.mjs && node tests/multiplayer-expiry.mjs && node tests/multiplayer-ai.mjs"
+    "test": "node tests/canvas.mjs && node tests/elo.mjs && node tests/multiplayer.mjs && node tests/multiplayer-retained-vote.mjs && node tests/multiplayer-expiry.mjs && node tests/multiplayer-ai.mjs && node tests/multiplayer-rating.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.17.4",
