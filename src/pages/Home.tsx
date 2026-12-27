@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type JSX } from 're
 import { StatsPanel } from "../components/statsPanel";
 import { HowToPlay } from "../components/tutorial"
 import { News } from "../components/news";
+import { Leaderboard } from "../components/leaderboard";
 import { audioManager } from "../utils/audioManager";
 
 export default function Home(): JSX.Element {
@@ -40,8 +41,8 @@ export default function Home(): JSX.Element {
             </div><div className="home-sword home-sword-right" aria-hidden="true"><img src="/sword.png" alt="" /></div>
             <form className="home-card" aria-labelledby="home-title" onSubmit={submitMatchmaking}><p className="eyebrow">A tiny social drawing duel</p><h1 id="home-title">draw<span>Off</span></h1><p className="home-tagline">Draw fast. Vote shamelessly. Crown a masterpiece.</p>
                 <label htmlFor={nameId}>What should we call you?</label><input ref={nameInput} id={nameId} value={displayName} maxLength={24} autoComplete="nickname" placeholder="Your display name" onChange={e => { setDisplayName(e.target.value); setError(''); }} aria-describedby={error ? 'home-name-error' : undefined} />
-                {error && <p id="home-name-error" className="form-error" role="alert">{error}</p>}<div className="home-actions"><button className="primary-action" type="submit">Find a match</button><button className="secondary-action" type="button" onClick={() => enter('/create')}>Create private room</button><Link className="text-action" to="/join" onClick={() => audioManager.play('navigate')}>I have a room code →</Link></div><p className="home-note">No account, no download. Your name stays on this device.</p>
-            </form><div className="home-extras"><HowToPlay /><News /><StatsPanel /></div>
+                {error && <p id="home-name-error" className="form-error" role="alert">{error}</p>}<div className="home-actions"><button className="primary-action" type="submit">Find a match</button><button className="secondary-action" type="button" onClick={() => enter('/create')}>Create private room</button><Link className="text-action" to="/join" onClick={() => audioManager.play('navigate')}>I have a room code →</Link></div><p className="home-note">No account, no download. Public matches are rated and can show your name on the leaderboard.</p>
+            </form><Leaderboard /><div className="home-extras"><HowToPlay /><News /><StatsPanel /></div>
         </main>
     )
 };
