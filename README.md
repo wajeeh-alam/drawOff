@@ -22,9 +22,23 @@ For phones on the same Wi-Fi, open `http://YOUR_COMPUTER_LAN_IP:5173`. Vite prox
 
 Use a mouse, pen, or finger. Brush, eraser, colour, width, undo, and redo are available in the toolbar; right-click also erases. Each completed stroke is sent to the server. Both canvases use a 1000 × 750 coordinate space and a fixed 4:3 aspect ratio, independent of screen size or pixel density. Mobile layouts place your canvas first.
 
-Refresh or reconnect within 60 seconds to recover your seat, drawing history, phase, prompt, deadline, vote, and results. Identity and the last room are stored per browser tab. Choosing **Find a match** deliberately starts a fresh matchmaking attempt; refreshing an existing room URL retains its reconnect path. Choosing Home or Cancel intentionally leaves the room immediately. Drawing is disabled while disconnected, and unfinished strokes are discarded. After the grace period the seat can be reused. Rooms are in memory and are lost when the server restarts; run one server instance for this milestone.
+Refresh or reconnect within 60 seconds to recover your seat, phase, prompt, deadline, vote, and results. An artist who disconnects mid-round cancels that round for everyone, so its drawings are cleared. Identity and the last room are stored per browser tab. Choosing **Find a match** deliberately starts a fresh matchmaking attempt; refreshing an existing room URL retains its reconnect path. Choosing Home or Cancel intentionally leaves the room immediately. Drawing is disabled while disconnected, and unfinished strokes are discarded. After the grace period the seat can be reused. Rooms are in memory and are lost when the server restarts; run one server instance for this milestone.
 
 While artists draw, peers receive throttled, bounded delta previews. Previews are not saved as drawing history; the completed stroke remains the authoritative canvas state.
+
+## Ratings
+
+Public matchmaking rounds are rated with Elo. Private rooms never are.
+
+- Everyone starts at 1000. K is 40 for the first 10 rated rounds, then 24. Ratings cannot fall below 100.
+- **Find a match** prefers rooms whose average rating is within 200 points, fullest first, and falls back to any open room.
+- Leaving while drawing cancels the round without a rating. Leaving once voting opens is a loss, because the live tally already shows who is behind.
+- Rounds with no votes and no AI verdict, and rounds where both artists share a browser, are not rated.
+- The leaderboard (`GET /api/leaderboard`) lists the top 10 players with at least three rated rounds.
+
+There are no accounts. Each browser keeps a random key in local storage and the server stores only its SHA-256 hash, so clearing site data starts a new rating. That also means a determined player can reset or farm a rating; real accounts are needed before ratings carry any stakes.
+
+`/duel.html` is the scroll page that explains a round. It is plain HTML in `public/`, outside the React app.
 
 ## Deployment
 
