@@ -13,7 +13,7 @@ import { db, initDb } from './db.js';
 import { logSecurityEvent } from './logger.js';
 import { pickRoom, START_RATING, type Outcome } from './elo.js';
 import { getLeaderboard, getRating, hashPlayerKey, recordMatch, type RatedArtist, type RatingChange } from './rating.js';
-import { scoreDrawing, validateImage, type ScoreResult } from './scoring.js';
+import { aiJudgeAvailable, scoreDrawing, validateImage, type ScoreResult } from './scoring.js';
 import {
     SocketRateLimiter,
     sanitizeRoomId,
@@ -132,6 +132,11 @@ const PROMPTS = [
     'A penguin with a backpack', 'A rocket headed to the moon', 'A dragon guarding a garden', 'A tiny boat on a pond',
     'A picnic under a big tree', 'A friendly space station', 'A snowman in a scarf', 'A hot-air balloon parade',
 ];
+/**
+ * Longer window for rounds only the AI can decide: it covers one timed-out
+ * request plus its retry. The round still ends as soon as both scores arrive.
+ */
+const AI_ONLY_SCORING_WINDOW_MS = durationFromEnv('AI_ONLY_SCORING_WINDOW_MS', 24_000);
 const VOTING_DURATION_MS = durationFromEnv('VOTING_DURATION_MS', process.env.NODE_ENV === 'test' ? 1000 : 15_000);
 const RECONNECT_MS = durationFromEnv('RECONNECT_MS', 60_000);
 const identities = new Map<string, string>();
@@ -164,6 +169,8 @@ interface RoomState {
         leftReasoning?: string | null; rightReasoning?: string | null;
         aiError?: string | null;
         rated?: boolean;
+        /** False when nobody voted and the AI could not compare the drawings. */
+        judged?: boolean;
         ratings?: RatingChange[];
     } | null;
     /** Set while a round that can change ratings is in progress. */
@@ -444,6 +451,7 @@ function roomSnapshot(roomId: string, room: RoomState) {
     return {
         roomId,
         capacity: ROOM_CAPACITY,
+        aiJudge: aiJudgeAvailable,
         source: room.source,
         visibility: room.visibility,
         memberCount: participants.length,
@@ -522,15 +530,31 @@ async function scoreSide(roomId: string, room: RoomState, side: Vote, imageBase6
     if (room.aiScores.left && room.aiScores.right) finishRound(roomId, room);
 }
 
+/** True when the AI is the only possible judge. An offline judge may still return. */
+function aiJudgesAlone(room: RoomState): boolean {
+    return aiJudgeAvailable && ![...room.members.values()].some((member) => member.role === 'judge');
+}
+
+/**
+ * A missing drawing is worth 0, but a failed request says nothing about the
+ * drawing. The AI abstains then, so an outage never costs a player the round.
+ */
+function aiCanCompare(room: RoomState): boolean {
+    const sides = ['left', 'right'] as const;
+    return sides.some((side) => room.aiScores[side])
+        && sides.every((side) => room.drawingSnapshots[side] === null || room.aiScores[side]?.error === null);
+}
+
 function beginScoring(roomId: string, room: RoomState) {
-    if (room.phase !== 'voting' || room.scoringActive) return;
+    if ((room.phase !== 'voting' && room.phase !== 'drawing') || room.scoringActive) return;
+    const windowMs = aiJudgesAlone(room) ? AI_ONLY_SCORING_WINDOW_MS : AI_SCORING_WINDOW_MS;
     clearRoundTimers(room);
     room.phase = 'scoring';
     room.scoringActive = true;
-    room.roundEndsAt = Date.now() + AI_SCORING_WINDOW_MS;
+    room.roundEndsAt = Date.now() + windowMs;
     emitRoundStatus(roomId, room);
     io.to(roomId).emit('request_drawings', { room: roomId, deadline: room.roundEndsAt });
-    room.scoringTimer = setTimeout(() => finishRound(roomId, room), AI_SCORING_WINDOW_MS);
+    room.scoringTimer = setTimeout(() => finishRound(roomId, room), windowMs);
 }
 
 function finishRound(roomId: string, room: RoomState) {
@@ -542,8 +566,9 @@ function finishRound(roomId: string, room: RoomState) {
 
     const leftScore = room.aiScores.left?.score ?? 0;
     const rightScore = room.aiScores.right?.score ?? 0;
-    if (leftScore > rightScore) room.votes.set(AI_VOTER_KEY, 'left');
-    else if (rightScore > leftScore) room.votes.set(AI_VOTER_KEY, 'right');
+    const aiVerdict = aiCanCompare(room);
+    const aiPick: Vote | 'tie' = !aiVerdict || leftScore === rightScore ? 'tie' : leftScore > rightScore ? 'left' : 'right';
+    if (aiPick !== 'tie') room.votes.set(AI_VOTER_KEY, aiPick);
 
     let leftVotes = 0;
     let rightVotes = 0;
@@ -552,7 +577,7 @@ function finishRound(roomId: string, room: RoomState) {
         else rightVotes += 1;
     }
     const winner: Vote | 'tie' = leftVotes === rightVotes
-        ? leftScore === rightScore ? 'tie' : leftScore > rightScore ? 'left' : 'right'
+        ? aiPick
         : leftVotes > rightVotes ? 'left' : 'right';
     const leftArtist = [...room.members.values()].find((member) => member.role === 'left');
     const rightArtist = [...room.members.values()].find((member) => member.role === 'right');
@@ -560,6 +585,7 @@ function finishRound(roomId: string, room: RoomState) {
     if (winningArtist) winningArtist.score += 1;
     room.lastRoundArtists = [leftArtist?.playerId, rightArtist?.playerId].filter((playerId): playerId is string => Boolean(playerId));
     const displayUntil = Date.now() + RESULT_DISPLAY_MS;
+    const judged = aiVerdict || room.votes.size > 0;
     room.result = {
         winner, leftVotes, rightVotes, displayUntil,
         roundNumber: room.roundNumber,
@@ -571,8 +597,8 @@ function finishRound(roomId: string, room: RoomState) {
         leftReasoning: room.aiScores.left?.reasoning ?? null,
         rightReasoning: room.aiScores.right?.reasoning ?? null,
         aiError: describeAiError(room),
-        // With no votes and no AI verdict nobody judged the round.
-        rated: room.ratedRound !== null && room.votes.size > 0,
+        judged,
+        rated: room.ratedRound !== null && judged,
     };
     room.roundEndsAt = displayUntil;
     io.to(roomId).emit('round_ended', room.result);
@@ -614,7 +640,7 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     if (connectedRoleCount(room, 'left') !== 1 || connectedRoleCount(room, 'right') !== 1) {
         return { ok: false, code: 'need_artists' };
     }
-    if (eligibleVoters(room) < 1) return { ok: false, code: 'need_judge' };
+    if (eligibleVoters(room) < 1 && !aiJudgeAvailable) return { ok: false, code: 'need_judge' };
 
     clearRoundTimers(room);
     room.phase = 'drawing';
@@ -641,6 +667,8 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     }, 1_000);
     room.endTimer = setTimeout(() => {
         clearRoundTimers(room);
+        // Anyone who joined while the artists drew is a judge and gets a vote.
+        if (aiJudgesAlone(room)) return beginScoring(roomId, room);
         room.phase = 'voting';
         room.roundEndsAt = Date.now() + VOTING_DURATION_MS;
         io.to(roomId).emit('round_status', { phase: room.phase, endsAt: room.roundEndsAt, prompt: room.prompt, result: null, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });

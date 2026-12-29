@@ -1,6 +1,6 @@
 # drawOff
 
-A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. Results show for eight seconds before another round can start. A host starts once both artists and at least one judge are connected.
+A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. Results show for eight seconds before another round can start. A host starts once both artists are connected. With `GEMINI_API_KEY` set, two players are enough: the AI judges alone and the voting phase is skipped. Without it, at least one human judge is needed.
 
 ## Run locally
 
@@ -12,11 +12,13 @@ npm --prefix server install
 npm run dev
 ```
 
-Open http://localhost:5173. Statistics use a local SQLite file by default; Turso credentials in `server/.env` are optional. Pick a display name, then create a room and share its copied URL or complete room code. Use separate browser tabs or devices for artists and judges. The room host starts each round once both artists and a judge are connected.
+Open http://localhost:5173. Statistics use a local SQLite file by default; Turso credentials in `server/.env` are optional. Pick a display name, then create a room and share its copied URL or complete room code. Use separate browser tabs or devices for artists and judges. The room host starts each round once both artists are connected, plus a judge if AI judging is off.
 
 Copy `server/.env.example` to `server/.env` and add `GEMINI_API_KEY` to enable AI judging. Without a valid key, human voting still works and the results explain that AI feedback was unavailable. `npm --prefix server run check:gemini` verifies the configured model and key.
 
 For phones on the same Wi-Fi, open `http://YOUR_COMPUTER_LAN_IP:5173`. Vite proxies HTTP and Socket.IO to the game server, so phones never connect to their own localhost. Allow port 5173 through your local firewall if needed. For remote friends, host the frontend and proxy `/socket.io` (including WebSocket upgrades) and `/api` to the server; configure `CORS_ORIGIN` for that origin. This repository does not deploy hosting automatically.
+
+If a Gemini request fails, the AI abstains instead of scoring that drawing 0. A round with no votes and no AI verdict has no winner and is not rated.
 
 ## Controls and reconnects
 

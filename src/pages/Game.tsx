@@ -12,13 +12,13 @@ type Phase = 'lobby' | 'drawing' | 'voting' | 'scoring' | 'results';
 type ScoreEntry = { playerId: string; displayName: string; score: number };
 type RatingChange = { playerId: string; displayName: string; before: number; rating: number; delta: number };
 type ResultArtist = { playerId: string; displayName: string };
-type Result = { winner: Side | 'tie'; leftVotes: number; rightVotes: number; displayUntil?: number; roundNumber?: number; leftArtist?: ResultArtist | null; rightArtist?: ResultArtist | null; scores?: ScoreEntry[]; leftScore?: number; rightScore?: number; leftReasoning?: string | null; rightReasoning?: string | null; aiError?: string | null; rated?: boolean; ratings?: RatingChange[] };
+type Result = { winner: Side | 'tie'; leftVotes: number; rightVotes: number; displayUntil?: number; roundNumber?: number; leftArtist?: ResultArtist | null; rightArtist?: ResultArtist | null; scores?: ScoreEntry[]; leftScore?: number; rightScore?: number; leftReasoning?: string | null; rightReasoning?: string | null; aiError?: string | null; rated?: boolean; judged?: boolean; ratings?: RatingChange[] };
 type Status = { phase: Phase; endsAt: number | null; prompt: string | null; result: Result | null; vote?: Side | null; roundNumber?: number; scores?: ScoreEntry[] };
 type History = { history: Stroke[]; index: number };
 type Preview = { stroke: Stroke; strokeId: string | null };
 type VoteStatus = { votesCast: number; eligibleVoters: number; connectedVotes?: number; leftVotes?: number; rightVotes?: number };
 type Participant = { id: string; playerId?: string; displayName: string; role: Role; score?: number; rating?: number | null; connected: boolean; isHost: boolean };
-type LobbySnapshot = { roomId: string; capacity: number; memberCount: number; connectedCount: number; hostId?: string; roundNumber?: number; scores?: ScoreEntry[]; participants: Participant[] };
+type LobbySnapshot = { roomId: string; capacity: number; aiJudge?: boolean; memberCount: number; connectedCount: number; hostId?: string; roundNumber?: number; scores?: ScoreEntry[]; participants: Participant[] };
 const empty = (): History => ({ history: [], index: -1 });
 const NAME_KEY = 'drawoff-display-name';
 const PREVIEW_MS = 45;
@@ -68,6 +68,7 @@ export default function Game() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [socketId, setSocketId] = useState('');
   const [capacity, setCapacity] = useState(5);
+  const [aiJudge, setAiJudge] = useState(false);
   const [forfeit, setForfeit] = useState<RatingChange[] | null>(null);
   const [copied, setCopied] = useState(false);
   const [colour, setColour] = useState('#4338ca');
@@ -84,7 +85,7 @@ export default function Game() {
   const left = participants.find(p => p.role === 'left');
   const right = participants.find(p => p.role === 'right');
   const hasJudge = participants.some(person => person.role === 'judge' && person.connected);
-  const canStart = isHost && status.phase === 'lobby' && Boolean(left?.connected && right?.connected && hasJudge);
+  const canStart = isHost && status.phase === 'lobby' && Boolean(left?.connected && right?.connected && (hasJudge || aiJudge));
 
   function paint(side: Side) {
     const canvas = canvases.current[side];
@@ -104,7 +105,7 @@ export default function Game() {
     if (!sessionId) { sessionId = Array.from(crypto.getRandomValues(new Uint8Array(24)), byte => byte.toString(16).padStart(2, '0')).join(''); sessionStorage.setItem('drawoff-session', sessionId); }
     const client = io({ auth: { sessionId, displayName, playerKey: getPlayerKey() } }); socket.current = client;
     const snapshot = (data: LobbySnapshot) => {
-      setParticipants(data.participants ?? []); setCapacity(data.capacity ?? 5);
+      setParticipants(data.participants ?? []); setCapacity(data.capacity ?? 5); setAiJudge(data.aiJudge === true);
       if (typeof data.roundNumber === 'number') setRoundNumber(data.roundNumber);
       const mine = (data.participants ?? []).find(p => p.id === client.id) ?? (playerId ? (data.participants ?? []).find(p => p.playerId === playerId) : undefined);
       if (mine) { roleRef.current = mine.role; setRole(mine.role); setIsHost(mine.isHost); setPlayerId(mine.playerId ?? playerId); setPlayerScore(mine.score ?? 0); }
@@ -221,7 +222,7 @@ export default function Game() {
   };
   const aiScoreFor = (side: Side) => status.result?.[side === 'left' ? 'leftScore' : 'rightScore'];
   const aiReasoningFor = (side: Side) => status.result?.[side === 'left' ? 'leftReasoning' : 'rightReasoning'];
-  const resultText = !status.result ? '' : status.result.winner === 'tie' ? 'A glorious tie!' : `${resultNameFor(status.result.winner)} wins!`;
+  const resultText = !status.result ? '' : status.result.judged === false ? 'No verdict' : status.result.winner === 'tie' ? 'A glorious tie!' : `${resultNameFor(status.result.winner)} wins!`;
   const myRating = participants.find(person => person.playerId === playerId)?.rating;
   const ratingFor = (side: Side) => status.result?.ratings?.find(change => change.playerId === resultArtistFor(side)?.playerId);
   const forfeitWinner = forfeit?.find(change => change.delta > 0);
@@ -229,10 +230,10 @@ export default function Game() {
 
   if (!displayName.trim()) return <main className="entry-shell"><section className="entry-card" aria-labelledby="name-title"><Link className="back-link" to="/">← Back to drawOff</Link><p className="eyebrow">One quick thing</p><h1 id="name-title">Pick a display name</h1><p className="entry-copy">Your friends need to know who made that masterpiece.</p><form onSubmit={saveName}><label htmlFor={nameId}>Your display name</label><input id={nameId} value={nameDraft} maxLength={24} autoFocus autoComplete="nickname" placeholder="e.g. Nova" onChange={e => { setNameDraft(e.target.value); setError(''); }} />{error && <p className="form-error" role="alert">{error}</p>}<button className="primary-action" type="submit">Continue to room</button></form></section></main>;
 
-  const waitingText = !left?.connected ? 'Waiting for the first artist…' : !right?.connected ? 'One more artist needed to begin.' : !hasJudge ? 'Artists are ready. Invite a judge to vote!' : 'Everyone is ready—host can start the round.';
+  const waitingText = !left?.connected ? 'Waiting for the first artist…' : !right?.connected ? 'One more artist needed to begin.' : !hasJudge ? aiJudge ? 'Two is enough. The AI will judge, or invite friends to vote.' : 'Artists are ready. Invite a judge to vote!' : 'Everyone is ready—host can start the round.';
   return <main className="game-shell">
     <header className="game-header"><div><Link to="/" onClick={event => { event.preventDefault(); leaveRoom('/'); }}>← drawOff</Link><p className="connection-state"><i className={connected ? 'online-dot' : 'offline-dot'} />{connected ? 'Connected' : 'Reconnecting…'}</p></div><div className="game-prompt"><span>{status.phase === 'results' ? 'Round complete' : status.phase}</span><h1>{status.phase === 'results' ? resultText : status.prompt ?? (room ? 'Gather your crew' : 'Finding your next drawOff…')}</h1></div><div className="game-clock">{status.endsAt ? `${seconds}s` : 'Lobby'}<small>{role ? `You’re ${role === 'judge' ? 'a judge' : 'an artist'}` : 'Joining…'}{playerScore > 0 ? ` · ${playerScore} point${playerScore === 1 ? '' : 's'}` : ''}{typeof myRating === 'number' ? ` · ${myRating} rating` : ''}</small></div></header>
-    <div className="game-notice" role="status" aria-live="polite">{error || (!connected ? 'Trying to reconnect. Your seat is saved briefly.' : status.phase === 'lobby' ? (forfeitWinner ? `An artist left during judging. ${forfeitWinner.displayName} wins the round, +${forfeitWinner.delta} rating. ` : '') + waitingText : status.phase === 'drawing' ? role === 'judge' ? 'Watch the live strokes take shape. Voting opens when time is up.' : 'Draw the prompt! Your opponent can see your strokes live.' : status.phase === 'voting' ? 'Pick the drawing that deserves the crown.' : status.phase === 'scoring' ? 'Votes are locked. The AI judge is reviewing both drawings…' : `${status.result?.leftVotes ?? 0}–${status.result?.rightVotes ?? 0} votes`)}</div>
+    <div className="game-notice" role="status" aria-live="polite">{error || (!connected ? 'Trying to reconnect. Your seat is saved briefly.' : status.phase === 'lobby' ? (forfeitWinner ? `An artist left during judging. ${forfeitWinner.displayName} wins the round, +${forfeitWinner.delta} rating. ` : '') + waitingText : status.phase === 'drawing' ? role === 'judge' ? 'Watch the live strokes take shape. Voting opens when time is up.' : 'Draw the prompt! Your opponent can see your strokes live.' : status.phase === 'voting' ? 'Pick the drawing that deserves the crown.' : status.phase === 'scoring' ? hasJudge ? 'Votes are locked. The AI judge is reviewing both drawings…' : 'Pens down. The AI judge is reviewing both drawings…' : status.result?.judged === false ? 'Nobody voted and the AI judge couldn’t compare the drawings, so this round doesn’t count.' : !hasJudge && status.result?.leftScore !== undefined ? `AI judge: ${status.result.leftScore}–${status.result.rightScore ?? 0}` : `${status.result?.leftVotes ?? 0}–${status.result?.rightVotes ?? 0} votes`)}</div>
     {status.phase === 'lobby' && !room && <section className="matchmaking-panel" aria-labelledby="matchmaking-title"><span className="match-spinner" aria-hidden="true" /><p className="eyebrow">Matchmaking</p><h2 id="matchmaking-title">Looking for a fresh canvas…</h2><p>We’re pairing you with the next available artists and judges.</p><div><Link className="secondary-action" to="/" onClick={event => { event.preventDefault(); leaveRoom('/'); }}>Cancel</Link><Link className="text-action" to="/create" onClick={event => { event.preventDefault(); leaveRoom('/create'); }}>Create a private room instead →</Link></div></section>}
     {status.phase === 'lobby' && room && <section className="lobby-panel" aria-labelledby="lobby-title"><div className="lobby-invite"><p className="eyebrow">Room code</p><button className="large-code" onClick={copyInvite} aria-label={`Room code ${formatRoomCode(room)}. Copy invite link`}>{formatRoomCode(room)}</button><p>Share this code or copy a ready-to-send invite link.</p><button className="secondary-action" onClick={copyInvite}>{copied ? 'Copied invite!' : 'Copy invite link'}</button></div><div className="participant-panel"><div className="panel-heading"><div><p className="eyebrow">At the table</p><h2 id="lobby-title">{participants.filter(p => p.connected).length} of {capacity} connected</h2></div>{isHost && <span className="host-badge">You’re host</span>}</div><ul className="participant-list">{participants.map(person => <li key={person.id}><i className={person.connected ? 'online-dot' : 'offline-dot'} aria-hidden="true" /><span className="participant-name">{person.displayName}{person.id === socketId ? ' (you)' : ''}{typeof person.score === 'number' ? ` · ${person.score} point${person.score === 1 ? '' : 's'}` : ''}{typeof person.rating === 'number' ? ` · ${person.rating}` : ''}</span><span className="presence-text">{person.connected ? 'Connected' : 'Disconnected'}</span><span className={`role-badge role-${person.role}`}>{person.isHost ? 'Host · ' : ''}{person.role === 'judge' ? 'Judge' : 'Artist'}</span></li>)}</ul>{isHost ? <button className="primary-action start-button" disabled={!canStart} onClick={() => { setError(''); socket.current?.emit('start_round', { room: roomRef.current }); }}>{canStart ? startLabel : !left?.connected || !right?.connected ? 'Waiting for artists' : 'Waiting for a judge'}</button> : <p className="waiting-host">The host starts when everyone’s ready.</p>}</div></section>}
     {status.phase === 'drawing' && role !== 'judge' && <div className="drawing-tools" aria-label="Drawing tools"><button aria-pressed={tool === 'brush'} onClick={() => setTool('brush')}>Brush</button><button aria-pressed={tool === 'eraser'} onClick={() => setTool('eraser')}>Eraser</button><label>Colour <input aria-label="Brush colour" type="color" value={colour} onChange={e => setColour(e.target.value)} /></label><label>Size <input aria-label="Brush size" type="range" min="2" max="40" value={width} onChange={e => setWidth(Number(e.target.value))} /></label><button disabled={!canDraw} onClick={() => socket.current?.emit('undo', { room: roomRef.current })}>Undo</button><button disabled={!canDraw} onClick={() => socket.current?.emit('redo', { room: roomRef.current })}>Redo</button></div>}
