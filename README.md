@@ -16,7 +16,7 @@ Open http://localhost:5173. Statistics use a local SQLite file by default; Turso
 
 Copy `server/.env.example` to `server/.env` and add `GEMINI_API_KEY` to enable AI judging. Without a valid key, human voting still works and the results explain that AI feedback was unavailable. `npm --prefix server run check:gemini` verifies the configured model and key.
 
-For phones on the same Wi-Fi, open `http://YOUR_COMPUTER_LAN_IP:5173`. Vite proxies HTTP and Socket.IO to the game server, so phones never connect to their own localhost. Allow port 5173 through your local firewall if needed. For remote friends, host the frontend and proxy `/socket.io` (including WebSocket upgrades) and `/api` to the server; configure `CORS_ORIGIN` for that origin. This repository does not deploy hosting automatically.
+For phones on the same Wi-Fi, open `http://YOUR_COMPUTER_LAN_IP:5173`. Vite proxies HTTP and Socket.IO to the game server, so phones never connect to their own localhost. Allow port 5173 through your local firewall if needed. For remote friends, host the frontend and proxy `/socket.io` (including WebSocket upgrades) and `/api` to the server; configure `CORS_ORIGIN` for that origin. The hosted game is described under Deployment.
 
 ## Controls and reconnects
 
@@ -41,6 +41,14 @@ There are no accounts. Each browser keeps a random key in local storage and the 
 `/duel.html` is the scroll page that explains a round. It is plain HTML in `public/`, outside the React app.
 
 ## Deployment
+
+The live game is https://drawoff.up.railway.app. Railway deploys every push to `main`; the build command, start command, health check, and variables are set on the Railway service, not in this repository. A deploy restarts the server and ends games in progress. `vercel.json` redirects the old Vercel address there, because Vercel only served the frontend.
+
+After a deploy, play one unrated round against it (about 80 seconds):
+
+```sh
+node tests/live.mjs https://drawoff.up.railway.app
+```
 
 drawOff deploys as one always-on Node service. The Express process serves the built Vite frontend, `/api/stats/*`, and Socket.IO from the same origin.
 
