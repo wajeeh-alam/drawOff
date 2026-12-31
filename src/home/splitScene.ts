@@ -23,7 +23,6 @@ export function mountSplitScene(track: HTMLElement, playOpening: boolean) {
     const canvas = find<HTMLCanvasElement>('canvas');
     const context = canvas.getContext('2d')!;
     const words = { left: find<HTMLElement>('.split-words-left'), right: find<HTMLElement>('.split-words-right') };
-    const cue = find<HTMLElement>('.split-cue');
     const ending = find<HTMLElement>('.split-end');
     const scenes = [...track.querySelectorAll<HTMLElement>('[data-scene]')].map(element => {
         const [from, to] = element.dataset.scene!.split(' ').map(Number);
@@ -56,7 +55,6 @@ export function mountSplitScene(track: HTMLElement, playOpening: boolean) {
         const direction = side === 'left' ? 1 : -1;
         if (inHero()) {
             pull = clamp(pull + direction * .13, -.3, .3); speed += direction * .9;
-            cue.textContent = Math.abs(pull) < .05 ? 'Dead even' : `${NAMES[pull > 0 ? 'left' : 'right']} is ahead`;
         } else if (inVote()) { choice = side; speed += direction * 1.2; }
         dirty = true;
     };

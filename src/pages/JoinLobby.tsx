@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent, type JSX } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { SplitPage } from '../components/splitPage';
 import { isValidRoomCode, normaliseRoomId } from '../utils/roomCode';
 
 const NAME_KEY = 'drawoff-display-name';
@@ -24,19 +25,20 @@ export default function JoinLobby(): JSX.Element {
         sessionStorage.removeItem('drawoff-room');
         navigate(`/game/${normaliseRoomId(code)}`);
     };
-    
+
     return (
-        <main className="entry-shell"><section className="entry-card" aria-labelledby="join-title">
-            <Link className="back-link" to="/">← Back to drawOff</Link><p className="eyebrow">Private room</p>
-            <h1 id="join-title">Join the canvas</h1><p className="entry-copy">Bring a room code and a name. We’ll save your name on this device for next time.</p>
-            <form onSubmit={joinRoom} noValidate>
+        <SplitPage artist="right">
+            <h1>Join a room.</h1>
+            <p className="lede">Type the code your host sent you.</p>
+            <form className="stack" onSubmit={joinRoom} noValidate>
+                <label htmlFor={codeId}>Room code</label>
+                <input id={codeId} className="room-code-input" value={roomCode} autoFocus autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="ABCD 1234" onChange={e => { setRoomCode(cleanCode(e.target.value)); setError(''); }} aria-describedby={error ? 'join-error' : undefined} />
                 <label htmlFor={nameId}>Your display name</label>
                 <input id={nameId} value={displayName} maxLength={24} autoComplete="nickname" placeholder="e.g. Nova" onChange={e => { setDisplayName(e.target.value); setError(''); }} />
-                <label htmlFor={codeId}>Room code</label>
-                <input id={codeId} className="room-code-input" value={roomCode} autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="ABCD 1234" onChange={e => { setRoomCode(cleanCode(e.target.value)); setError(''); }} aria-describedby={error ? 'join-error' : undefined} />
                 {error && <p id="join-error" className="form-error" role="alert">{error}</p>}
-                <button className="primary-action" type="submit">Join room</button>
+                <button className="btn btn-main" type="submit">Join room</button>
             </form>
-        </section></main>
+            <p className="aside-link"><Link className="text-link" to="/create">Create a room instead</Link></p>
+        </SplitPage>
     );
-};
+}

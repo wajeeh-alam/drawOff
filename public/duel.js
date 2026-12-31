@@ -177,7 +177,7 @@ P.forEach((q,i)=>{
 
 /* ---------- the frame ---------- */
 const mix=(a,b,t)=>'rgb('+[1,3,5].map(k=>Math.round(lerp(parseInt(a.slice(k,k+2),16),parseInt(b.slice(k,k+2),16),t)))+')';
-const grounds=[[0,'#292657'],[.5,'#292657'],[1.1,'#0f1226'],[3.6,'#0f1226'],[4,'#473a8f'],[6.2,'#473a8f'],[6.6,'#181c38'],[7.7,'#181c38'],[8.1,'#3a52b8'],[9.1,'#3a52b8'],[9.5,'#1a1b3a'],[10.6,'#1a1b3a'],[11,'#0f1226'],[12.3,'#0f1226'],[12.9,'#292657'],[99,'#292657']];
+const grounds=[[0,'#b5164a'],[.5,'#b5164a'],[1.1,'#1b1840'],[3.6,'#1b1840'],[4,'#b5164a'],[6.2,'#b5164a'],[6.6,'#1b1840'],[7.7,'#1b1840'],[8.1,'#b5164a'],[9.1,'#b5164a'],[9.5,'#1b1840'],[10.6,'#1b1840'],[11,'#1b1840'],[12.3,'#1b1840'],[12.9,'#b5164a'],[99,'#b5164a']];
 const caps=[...document.querySelectorAll('.cap')].map(el=>{const[a,b]=el.dataset.s.split(' ').map(Number);return{el,a,b}});
 const cb=$('#clock b'),cs=$('#clock span');let p=0,raw=0,last=0,intro=0,job=0,bg='';
 const put=(el,x,y,s='')=>{el.style.transform=`translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)${s}`};
