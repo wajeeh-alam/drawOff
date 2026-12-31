@@ -19,8 +19,6 @@ export const SOLO_ROUND_MS = 60_000;
 /** Everyone gets the same word on the same UTC day. */
 export const dayNumber = (now = Date.now()) => Math.floor(now / 86_400_000);
 export const wordOfTheDay = (now = Date.now()) => SOLO_WORDS[(dayNumber(now) * 5 + 3) % SOLO_WORDS.length]!;
-/** The word after a given one, so finishing a round always leads somewhere new. */
-export const wordAfter = (slug: string) => SOLO_WORDS[(SOLO_WORDS.findIndex(entry => entry.slug === slug) + 1) % SOLO_WORDS.length]!;
 export const findWord = (slug: unknown) => SOLO_WORDS.find(entry => entry.slug === slug);
 
 /** A stroke that remembers when it was drawn, in milliseconds since the round began. */

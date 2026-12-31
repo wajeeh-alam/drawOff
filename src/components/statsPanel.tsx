@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { getSiteStats, subscribeSiteStats } from "../utils/siteStats";
 
 function formatPlaytime(seconds: number): string {
-    if (seconds < 60) return `${seconds}s`;
+    if (seconds < 60) return `${Math.floor(seconds)}s`;
     const minutes = Math.floor(seconds / 60);
     return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }

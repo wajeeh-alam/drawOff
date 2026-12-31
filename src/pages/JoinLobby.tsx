@@ -20,6 +20,7 @@ export default function JoinLobby(): JSX.Element {
         const name = displayName.trim().replace(/\s+/g, ' ');
         const code = roomCode;
         if (name.length < 2 || name.length > 24) return setError('Choose a display name between 2 and 24 characters.');
+        if (code.replace(/\s/g, '').length < 6) return setError('Room codes have six letters and numbers.');
         if (!isValidRoomCode(code)) return setError('Enter a valid room code using letters, numbers, dashes, or underscores.');
         localStorage.setItem(NAME_KEY, name);
         sessionStorage.removeItem('drawoff-room');

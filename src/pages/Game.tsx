@@ -6,6 +6,7 @@ import { Countdown } from '../components/countdown';
 import { Crown } from '../components/crown';
 import { DrawingTools } from '../components/drawingTools';
 import type { Brush } from '../types/canvas.types';
+import { LeaveSheet } from '../components/leaveSheet';
 import { ScoreCount } from '../components/scoreCount';
 import { GameBar } from '../components/gameBar';
 import { SoundSwitch } from '../components/soundSwitch';
@@ -13,11 +14,12 @@ import { SplitPage } from '../components/splitPage';
 import { decide, explain } from '../solo/verdict';
 import { shareCard } from '../solo/card';
 import { asTimed } from '../solo/paint';
-import { wordOfTheDay } from '../solo/words';
+import { nextWord } from '../solo/api';
 import type { Stroke } from '../types/canvas.types';
 import { canvasPoint, redrawCanvas } from '../utils/canvasUtils';
 import { getPlayerKey } from '../utils/playerKey';
 import { play, playMusic, playVote, scratch, stopScratch } from '../utils/sound';
+import { useLeaveGuard } from '../utils/useLeaveGuard';
 import { useReveal } from '../utils/useReveal';
 import { formatRoomCode } from '../utils/roomCode';
 import { JudgeStream } from './Judge';
@@ -39,7 +41,7 @@ type LobbySnapshot = { roomId: string; capacity: number; aiJudge?: boolean; memb
 const empty = (): History => ({ history: [], index: -1 });
 const NAME_KEY = 'drawoff-display-name';
 const PREVIEW_MS = 45;
-const REVEAL_MS = 3_800;
+const REVEAL_MS = 5_000;
 const REACTIONS = ['Ha!', 'Wow', 'Uh oh', 'What is it?'];
 
 function exportCanvas(canvas: HTMLCanvasElement): string {
@@ -109,6 +111,7 @@ export default function Game() {
   const [meanwhile, setMeanwhile] = useState<{ kind: 'solo'; slug: string; round: number } | { kind: 'judge' } | null>(null);
   const leaveDialog = useRef<HTMLDialogElement>(null);
   const leavingTo = useRef('/');
+  const upNext = nextWord();
   const socket = useRef<Socket | null>(null);
   const canvases = useRef<Record<Side, HTMLCanvasElement | null>>({ left: null, right: null });
   const histories = useRef<Record<Side, History>>({ left: empty(), right: empty() });
@@ -121,7 +124,7 @@ export default function Game() {
   const left = participants.find(p => p.role === 'left');
   const right = participants.find(p => p.role === 'right');
   const hasJudge = participants.some(person => person.role === 'judge' && person.connected);
-  const canStart = isHost && status.phase === 'lobby' && Boolean(left?.connected && right?.connected && (hasJudge || aiJudge));
+  const ready = Boolean(left?.connected && right?.connected && (hasJudge || aiJudge));
 
   function paint(side: Side) {
     const canvas = canvases.current[side];
@@ -260,7 +263,7 @@ export default function Game() {
   }, [over, status.phase]);
   useEffect(() => {
     if (status.phase !== 'results') return;
-    const at = Math.min(1, revealed / .6);
+    const at = Math.min(1, revealed / .48);
     for (const side of ['left', 'right'] as const) {
       const canvas = canvases.current[side], history = histories.current[side], count = history.index + 1;
       if (canvas) redrawCanvas(canvas, history.history.slice(0, count), Math.ceil(count * at) - 1);
@@ -273,12 +276,12 @@ export default function Game() {
     if (status.phase === 'drawing' && seconds > 0 && seconds <= 10) play(seconds <= 3 ? 'lastTick' : 'tick');
   }, [status.phase, seconds, drawingOpen, meanwhile, joinFailed]);
   useEffect(() => () => { playMusic(null); stopScratch(); }, []);
-  const heardVotes = useRef({ left: 0, right: 0 });
+  const heardVotes = useRef(0);
   useEffect(() => {
-    const now = { left: voteStatus.leftVotes ?? 0, right: voteStatus.rightVotes ?? 0 };
-    if (status.phase === 'voting') for (const side of ['left', 'right'] as const) if (now[side] > heardVotes.current[side]) playVote(side);
+    const now = voteStatus.votesCast;
+    if (status.phase === 'voting' && now > heardVotes.current) playVote(null);
     heardVotes.current = now;
-  }, [voteStatus.leftVotes, voteStatus.rightVotes, status.phase]);
+  }, [voteStatus.votesCast, status.phase]);
   const present = participants.filter(person => person.connected).length;
   const heardPresent = useRef(0);
   useEffect(() => {
@@ -319,12 +322,7 @@ export default function Game() {
   };
   const inRound = status.phase === 'drawing' || status.phase === 'voting' || status.phase === 'scoring';
   const playing = inRound && (role === 'left' || role === 'right');
-  useEffect(() => {
-    if (!playing) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [playing]);
+  useLeaveGuard(playing, () => { leavingTo.current = '/'; if (!leaveDialog.current?.open) leaveDialog.current?.showModal(); });
   const askToLeave = (event: MouseEvent, destination = '/') => {
     event.preventDefault(); leavingTo.current = destination;
     if (playing) leaveDialog.current?.showModal(); else leaveRoom(destination);
@@ -339,7 +337,7 @@ export default function Game() {
   };
   const aiScoreFor = (side: Side) => status.result?.[side === 'left' ? 'leftScore' : 'rightScore'];
   const aiReasoningFor = (side: Side) => status.result?.[side === 'left' ? 'leftReasoning' : 'rightReasoning'];
-  const resultText = !status.result ? '' : !over ? revealed < .6 ? 'Pens down. Let’s see them.' : 'And the winner is…' : status.result.judged === false ? 'No verdict' : status.result.winner === 'tie' ? 'A glorious tie!' : `${resultNameFor(status.result.winner)} wins!`;
+  const resultText = !status.result ? '' : !over ? revealed < .5 ? 'Pens down. Let’s see them.' : revealed < .72 && (voteStatus.leftVotes ?? 0) + (voteStatus.rightVotes ?? 0) > 0 ? 'The judges say…' : revealed < .93 && status.result.leftReasoning ? 'The AI says…' : 'And the winner is…' : status.result.judged === false ? 'No verdict' : status.result.winner === 'tie' ? 'A glorious tie!' : role === status.result.winner ? `You beat ${resultNameFor(role === 'left' ? 'right' : 'left')}!` : role === 'left' || role === 'right' ? `${resultNameFor(status.result.winner)} beat you.` : `${resultNameFor(status.result.winner)} wins!`;
   const myRating = participants.find(person => person.playerId === playerId)?.rating;
   const ratingFor = (side: Side) => status.result?.ratings?.find(change => change.playerId === resultArtistFor(side)?.playerId);
   const forfeitWinner = forfeit?.find(change => change.delta > 0);
@@ -375,15 +373,15 @@ export default function Game() {
     </form>
   </SplitPage>;
 
-  const waitingText = !left?.connected ? 'Waiting for the first artist…' : !right?.connected ? 'One more artist needed to begin.' : !hasJudge ? aiJudge ? 'Two is enough. The AI will judge, or invite friends to vote.' : 'Artists are ready. Invite a judge to vote!' : isHost ? 'Everyone’s ready. Start when you like.' : 'Everyone’s ready.';
-  const notice = error || (!connected ? 'Trying to reconnect. Your seat is saved briefly.' : status.phase === 'lobby' ? (forfeitWinner ? `An artist left during judging. ${forfeitWinner.displayName} wins the round, +${forfeitWinner.delta} rating. ` : '') + waitingText : status.phase === 'drawing' ? role === 'judge' ? 'Watch the live strokes take shape. Voting opens when time is up.' : 'Draw the prompt! Your opponent can see your strokes live.' : status.phase === 'voting' ? role === 'judge' ? 'Pick the drawing that deserves the crown.' : 'Pens down. The judges are voting on your drawings.' : status.phase === 'scoring' ? hasJudge ? 'Votes are locked. The AI judge is reviewing both drawings…' : 'Pens down. The AI judge is reviewing both drawings…' : status.result?.judged === false ? 'Nobody voted and the AI judge couldn’t compare the drawings, so this round doesn’t count.' : !hasJudge && status.result?.leftScore !== undefined ? `AI judge: ${status.result.leftScore}–${status.result.rightScore ?? 0}` : `${status.result?.leftVotes ?? 0}–${status.result?.rightVotes ?? 0} votes`);
+  const waitingText = !left?.connected || !right?.connected ? 'Waiting for another artist to join.' : !hasJudge ? aiJudge ? 'Two is enough. The AI will judge, or invite friends to vote.' : 'Artists are ready. Invite a judge to vote!' : 'Everyone’s ready.';
+  const notice = error || (!connected ? 'Trying to reconnect. Your seat is saved briefly.' : status.phase === 'lobby' ? (forfeitWinner ? `${forfeit?.find(change => change.delta < 0)?.displayName ?? 'An artist'} left while the votes were coming in, so ${forfeitWinner.displayName} wins the round: +${forfeitWinner.delta} rating. ` : '') + waitingText : status.phase === 'drawing' ? role === 'judge' ? 'Watch the live strokes take shape. Voting opens when time is up.' : 'Draw the prompt! Your opponent can see your strokes live.' : status.phase === 'voting' ? role === 'judge' ? 'Pick the drawing that deserves the crown.' : 'Pens down. The judges are voting on your drawings.' : status.phase === 'scoring' ? hasJudge ? 'Votes are locked. The AI judge is reviewing both drawings…' : 'Pens down. The AI judge is reviewing both drawings…' : status.result?.judged === false ? 'Nobody voted and the AI judge couldn’t compare the drawings, so this round doesn’t count.' : !hasJudge && status.result?.leftScore !== undefined ? `AI judge: ${status.result.leftScore}–${status.result.rightScore ?? 0}` : `${status.result?.leftVotes ?? 0}–${status.result?.rightVotes ?? 0} votes`);
   const aiScores = status.result?.leftReasoning && status.result.rightReasoning ? { left: status.result.leftScore ?? 0, right: status.result.rightScore ?? 0 } : null;
   const people = { left: voteStatus.leftVotes ?? 0, right: voteStatus.rightVotes ?? 0 };
   const verdict = status.phase !== 'results' || status.result?.judged === false || decide({ people, ai: aiScores }) !== (status.result?.winner === 'tie' ? null : status.result?.winner) ? notice
-    : explain({ people, ai: aiScores, names: { left: resultNameFor('left'), right: resultNameFor('right') }, judges: people.left + people.right === 1 ? 'The judge' : 'Judges' });
+    : explain({ people, ai: aiScores, names: { left: role === 'left' ? 'you' : resultNameFor('left'), right: role === 'right' ? 'you' : resultNameFor('right') }, judges: people.left + people.right === 1 ? 'The judge' : 'Judges' });
 
   const away = [left, right].find(artist => artist && !artist.connected);
-  const leaveSheet = <dialog className="leave-sheet" ref={leaveDialog} aria-labelledby="leave-title"><h2 id="leave-title">Leave this round?</h2><p>{status.phase === 'drawing' ? 'It ends for everyone, and your drawing is lost.' : 'You’ll lose this round.'}</p><div className="actions"><button className="btn btn-main" autoFocus onClick={() => leaveDialog.current?.close()}>Keep playing</button><button className="btn btn-soft" onClick={() => { leaveDialog.current?.close(); leaveRoom(leavingTo.current); }}>Leave</button></div></dialog>;
+  const leaveSheet = <LeaveSheet sheet={leaveDialog} text={status.phase === 'drawing' ? 'It ends for everyone, and your drawing is lost.' : 'You’ll lose this round.'} onLeave={() => leaveRoom(leavingTo.current)} />;
 
   if (status.phase === 'lobby' && !room) return <main className="finding">
     <Link className="page-brand" to="/" aria-label="Leave and go to the drawOff home page" onClick={askToLeave}><Brand /></Link>
@@ -414,9 +412,10 @@ export default function Game() {
     })}</section>
     <section className="lobby-desk">
       <div className="lobby-start">
-        <p role="status" aria-live="polite" className={error ? 'is-error' : undefined}>{error || [news, notice].filter(Boolean).join(' ')}</p>
-        {canStart || autoIn > 0 ? isHost ? <button className="btn btn-main" onClick={startRound}>{autoIn > 0 ? `Start now, or in ${autoIn}` : startLabel}</button> : <p className="lobby-soon">{autoIn > 0 ? `Starting in ${autoIn}` : 'The host starts the round.'}</p>
-          : <div className="actions"><button className="btn btn-main" onClick={() => { setMeanwhile({ kind: 'solo', slug: wordOfTheDay().slug, round: 0 }); }}>Draw {wordOfTheDay().word} while you wait</button><button className="btn btn-soft" onClick={() => { setMeanwhile({ kind: 'judge' }); }}>Judge a duel</button></div>}
+        <p role="status" aria-live="polite" className={error ? 'is-error' : undefined}>{error || [forfeitWinner ? '' : news, notice].filter(Boolean).join(' ')}</p>
+        {ready && !isHost && role === 'judge' && <p>You’ll judge this one.</p>}
+        {ready ? isHost ? <button className="btn btn-main" onClick={startRound}>{autoIn > 0 ? `Start now, or in ${autoIn}` : startLabel}</button> : <p className="lobby-soon">{autoIn > 0 ? `Starting in ${autoIn}` : `Waiting for ${participants.find(person => person.isHost)?.displayName ?? 'the host'} to start`}</p>
+          : <div className="actions"><button className="btn btn-main" onClick={() => { setMeanwhile({ kind: 'solo', slug: upNext.slug, round: 0 }); }}>Draw {upNext.word} while you wait</button><button className="btn btn-soft" onClick={() => { setMeanwhile({ kind: 'judge' }); }}>Judge a duel</button></div>}
       </div>
       <div className="lobby-invite">
         <h3>Invite friends</h3>
@@ -446,7 +445,7 @@ export default function Game() {
     </div>}
     <section className="split-ground boards">{(['left', 'right'] as const).map(side => <article key={side} className={`board board-${side}${role === side ? ' is-mine' : ''}${winner ? winner === side ? ' is-winner' : ' is-loser' : ''}`}>
       <div className="board-heading"><h2>{status.phase === 'results' ? resultNameFor(side) : nameFor(side)}{role === side && <small>You</small>}</h2>
-        {status.phase === 'voting' && <b className="board-votes" key={voteStatus[side === 'left' ? 'leftVotes' : 'rightVotes'] ?? 0} aria-label={`${voteStatus[side === 'left' ? 'leftVotes' : 'rightVotes'] ?? 0} votes`}>{voteStatus[side === 'left' ? 'leftVotes' : 'rightVotes'] ?? 0}</b>}
+        {status.phase === 'results' && !over && revealed >= .5 && people.left + people.right > 0 && <b className="board-votes">{people[side]}<small>{people[side] === 1 ? 'vote' : 'votes'}</small></b>}
         {status.phase === 'results' && over && (ratingFor(side) ? <b className="board-votes">{ratingFor(side)!.delta >= 0 ? '+' : '−'}{Math.abs(ratingFor(side)!.delta)}</b> : <span>{points(resultScoreFor(side))}</span>)}
       </div>
       <div className="board-paper">{winner === side && <Crown />}{reactions.filter(item => item.side === side).map(item => <span className="reaction" key={item.key} style={{ left: `${14 + (item.key * 37) % 60}%` }}>{REACTIONS[item.word]}</span>)}
@@ -456,12 +455,12 @@ export default function Game() {
       {role === 'judge' && status.phase === 'drawing' && drawingOpen && <div className="reactions" role="group" aria-label={`Tell ${nameFor(side)} what you think`}>{REACTIONS.map((word, index) => <button key={word} type="button" onClick={() => socket.current?.emit('react', { room: roomRef.current, side, word: index })}>{word}</button>)}</div>}
       {role === 'judge' && status.phase === 'voting' && <button className="btn btn-vote" disabled={!connected || seconds === 0} aria-pressed={vote === side} onClick={() => { socket.current?.emit('cast_vote', { room: roomRef.current, vote: side }); setVote(side); }}>{vote === side ? 'Your pick' : `Vote for ${nameFor(side)}`}</button>}
       {status.phase === 'results' && (aiReasoningFor(side) || status.result?.rated) && <div className="board-verdict">
-        {aiReasoningFor(side) && <><p><ScoreCount value={aiScoreFor(side) ?? 0} at={Math.max(0, (revealed - .6) / .3)} /><span>AI score</span></p><p>{over && aiReasoningFor(side)}</p></>}
+        {aiReasoningFor(side) && <><p><ScoreCount value={aiScoreFor(side) ?? 0} at={Math.max(0, (revealed - .72) / .2)} /><span>AI score</span></p><p>{over && aiReasoningFor(side)}</p></>}
         {status.result?.rated && over && <p className="rating-change">{(change => change ? <>Rating {change.before} → <strong>{change.rating}</strong></> : 'Updating rating…')(ratingFor(side))}</p>}
       </div>}
     </article>)}</section>
     {status.phase === 'voting' && <p className="game-foot" role="status">{typeof voteStatus.connectedVotes === 'number' && typeof voteStatus.eligibleVoters === 'number' ? `${voteStatus.connectedVotes} of ${voteStatus.eligibleVoters} judge${voteStatus.eligibleVoters === 1 ? '' : 's'} voted.` : `${voteStatus.votesCast} judge vote${voteStatus.votesCast === 1 ? '' : 's'} cast.`}</p>}
-    {status.phase === 'drawing' && status.prompt && !drawingOpen && <Countdown word={status.prompt} startsAt={status.startsAt ?? 0} />}
+    {status.phase === 'drawing' && status.prompt && !drawingOpen && <Countdown word={status.prompt} startsAt={status.startsAt ?? 0} lead={role === 'judge' ? `You’re judging. ${nameFor('left')} and ${nameFor('right')} draw` : undefined} />}
     {leaveSheet}
   </main>;
 }

@@ -5,11 +5,14 @@ import { DrawingTools } from '../components/drawingTools';
 import type { Brush } from '../types/canvas.types';
 import { DuelResult } from '../components/duelResult';
 import { GameBar } from '../components/gameBar';
+import { LeaveSheet } from '../components/leaveSheet';
+import { NoticePage } from '../components/noticePage';
 import { findOpponent, rememberDuel, saveDuel } from '../solo/api';
 import { paintCanvas, strokesOf, toBase64 } from '../solo/paint';
 import { findWord, SOLO_ROUND_MS, wordOfTheDay, type Duel, type GhostDrawing, type TimedStroke } from '../solo/words';
 import { canvasPoint } from '../utils/canvasUtils';
 import { signature } from '../utils/playerName';
+import { useLeaveGuard } from '../utils/useLeaveGuard';
 import { play, playMusic, scratch, stopScratch } from '../utils/sound';
 
 const COUNTDOWN_MS = 3_500;
@@ -60,7 +63,7 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
         setError(''); setPhase('sending');
         try {
             const saved = await saveDuel({ slug: entry.slug, name: me.name, strokes: strokes.current, opponentId: ghost.id, images: { left: toBase64(strokes.current), right: toBase64(strokesOf(ghost, entry.slug)) } });
-            rememberDuel(saved.id); setDuel(saved); setPhase('result');
+            rememberDuel(saved.id, entry.slug); setDuel(saved); setPhase('result');
         } catch (problem) { setError(problem instanceof Error ? problem.message : 'Your drawing could not be sent.'); }
     }, [entry.slug, ghost, me.name]);
 
@@ -117,10 +120,16 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
     const undo = () => { const last = strokes.current.pop(); if (last) { undone.current.push(last); play('undo'); setDrawn(strokes.current.length); } };
     const redo = () => { const last = undone.current.pop(); if (last) { strokes.current.push(last); play('undo'); setDrawn(strokes.current.length); } };
 
+    const sheet = useRef<HTMLDialogElement>(null);
+    const [leaveClick, setLeaveClick] = useState<MouseEvent | null>(null);
+    const losing = phase === 'drawing' && drawn > 0 && !error;
+    useLeaveGuard(losing, () => { if (!sheet.current?.open) sheet.current?.showModal(); });
+    const askToLeave = (event: MouseEvent) => { event.preventDefault(); setLeaveClick(event); if (losing) sheet.current?.showModal(); else onLeave(event); };
+
     if (phase === 'result' && duel) return <DuelResult duel={duel} fresh unsigned={me.made} notice={notice} onLeave={onLeave} onAgain={onAgain} />;
     return (
         <main className={`game solo phase-drawing${phase === 'sending' ? ' is-sending' : ''}`}>
-            <GameBar title={entry.word} clock={phase === 'sending' ? null : seconds ?? 60} late={open && (seconds ?? 60) <= 10} onLeave={onLeave} problem={Boolean(error)}
+            <GameBar title={entry.word} clock={phase === 'sending' ? null : seconds ?? 60} late={open && (seconds ?? 60) <= 10} onLeave={askToLeave} problem={Boolean(error)}
                 note={error || notice || (phase === 'sending' ? 'Pens down. Sending both drawings to the judges…' : ghost ? `${ghost.name} is drawing it too. Beat them.` : 'Finding someone to draw against…')} />
             <section className="split-ground boards">
                 <article className="board board-left is-mine">
@@ -136,6 +145,7 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
                 </article>
             </section>
             {ghost && phase === 'drawing' && !error && <Countdown word={entry.word} startsAt={startsAt} />}
+            <LeaveSheet sheet={sheet} title="Leave your drawing?" text="It isn’t finished, so it will be lost." onLeave={() => onLeave(leaveClick ?? ({ preventDefault() {} } as MouseEvent))} />
         </main>
     );
 }
@@ -147,7 +157,7 @@ export default function Solo() {
     const [round, setRound] = useState(0);
     const word = findWord(slug) ?? wordOfTheDay();
     useEffect(() => { document.title = `Draw ${word.word} · drawOff`; }, [word.word]);
-    if (slug && !findWord(slug)) return <main className="notice-page"><h1>No such word.</h1><p className="lede">Try today’s instead: {wordOfTheDay().word}.</p><Link className="btn btn-main" to="/solo">Draw today’s word</Link></main>;
+    if (slug && !findWord(slug)) return <NoticePage><h1>No such word.</h1><p className="lede">Try today’s instead: {wordOfTheDay().word}.</p><Link className="btn btn-main" to="/solo">Draw today’s word</Link></NoticePage>;
     return <SoloRound key={`${word.slug}-${round}`} slug={word.slug} ghostId={round === 0 ? query.get('ghost') : null}
         onLeave={event => { event.preventDefault(); navigate('/'); }} onAgain={next => { setRound(count => count + 1); navigate(`/solo/${next}`, { replace: true }); }} />;
 }

@@ -98,13 +98,13 @@ const EFFECTS: Record<Effect, () => void> = {
 
 export function play(effect: Effect) { if (ready()) EFFECTS[effect](); }
 
-/** A vote lands like a rubber stamp, on the side it was given to. */
-export function playVote(side: Side) {
+/** A vote lands like a rubber stamp, on the side it was given to, or in the middle while that is secret. */
+export function playVote(side: Side | null) {
     if (!ready()) return;
-    const pan = side === 'left' ? -.5 : .5;
+    const pan = side === null ? 0 : side === 'left' ? -.5 : .5;
     tone(150, { length: .16, level: .6, type: 'sine', to: 62, pan });
     hiss({ length: .06, level: .4, frequency: 900, pan });
-    tone(side === 'left' ? 523 : 659, { at: .05, length: .16, level: .16, pan });
+    tone(side === 'right' ? 659 : 523, { at: .05, length: .16, level: .16, pan });
 }
 
 /* The pencil: one held noise source that gets louder and brighter with speed. */

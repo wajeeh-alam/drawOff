@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { loadDuel, signDuel } from '../solo/api';
+import { loadDuel, nextWord, signDuel } from '../solo/api';
 import { shareCard } from '../solo/card';
 import { strokesOf } from '../solo/paint';
 import { decide, explain } from '../solo/verdict';
-import { wordAfter, type Duel } from '../solo/words';
+import type { Duel } from '../solo/words';
 import { cleanName, isValidName, saveName } from '../utils/playerName';
 import { play } from '../utils/sound';
 import { useReveal } from '../utils/useReveal';
@@ -44,7 +44,7 @@ export function DuelResult({ duel: first, fresh = false, unsigned = false, notic
         if (!isValidName(chosen) || /^you$/i.test(chosen)) { setProblem('Use 2 to 24 characters.'); return; }
         signDuel(duel.id, chosen).then(() => { saveName(chosen); setDuel(old => ({ ...old, left: { ...old.left, name: chosen } })); setSigned(true); play('copy'); }).catch((failure: Error) => setProblem(failure.message));
     };
-    const next = wordAfter(duel.slug);
+    const [next] = useState(nextWord);
     const title = !over ? revealed < .55 ? 'Pens down. Let’s see them.' : 'And the winner is…' : winner === 'left' ? `You beat ${rival}!` : winner === 'right' ? `${rival} wins this one.` : votes || ai ? 'Dead even.' : 'Now people decide.';
     const note = notice ?? (!over ? undefined : votes || ai ? explain({ people, ai, names: { left: 'you', right: rival } }) : 'Send the link. Friends vote on it, or draw against your hand.');
     const card = () => void shareCard({ word: duel.word, winner: verdict, left: { name: duel.left.name, strokes: strokesOf(duel.left, duel.slug), note: ai ? `AI judge: ${ai.left}` : undefined }, right: { name: rival, strokes: strokesOf(duel.right, duel.slug), note: ai ? `AI judge: ${ai.right}` : undefined } });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { DuelBoards } from '../components/duelBoards';
 import { DuelResult } from '../components/duelResult';
+import { NoticePage } from '../components/noticePage';
 import { GameBar } from '../components/gameBar';
 import { loadDuel, myDuels, nextDuel, reportDrawing, voteDuel } from '../solo/api';
 import type { Duel } from '../solo/words';
@@ -54,9 +55,9 @@ export function JudgeStream({ first, notice, onLeave }: { first?: Duel; notice?:
     }, []);
     useEffect(() => { if (!first) load(); }, [first, load]);
     if (duel) return <JudgeDuel key={duel.id} duel={duel} notice={notice} onLeave={onLeave} onNext={load} />;
-    return <main className="notice-page">{error ? <><h1>That didn’t load.</h1><p className="lede">{error}</p><button className="btn btn-main" onClick={load}>Try again</button></>
+    return <NoticePage>{error ? <><h1>That didn’t load.</h1><p className="lede">{error}</p><button className="btn btn-main" onClick={load}>Try again</button></>
         : duel === null ? <><h1>You’ve judged them all.</h1><p className="lede">Now give someone else something to judge.</p><Link className="btn btn-main" to="/solo">Draw today’s word</Link><Link className="text-link" to="/">Home</Link></>
-        : <h1>Finding a duel…</h1>}</main>;
+        : <h1>Finding a duel…</h1>}</NoticePage>;
 }
 
 export default function Judge() {
@@ -76,7 +77,7 @@ export function SharedDuel() {
         return () => { stop = true; };
     }, [duelId]);
     const home = (event: MouseEvent) => { event.preventDefault(); navigate('/'); };
-    if (duel === undefined) return <main className="notice-page"><h1>Opening the duel…</h1></main>;
-    if (duel === null) return <main className="notice-page"><h1>This duel is gone.</h1><p className="lede">The link may be mistyped, or the drawing was removed.</p><Link className="btn btn-main" to="/solo">Draw today’s word</Link><Link className="text-link" to="/">Home</Link></main>;
+    if (duel === undefined) return <NoticePage><h1>Opening the duel…</h1></NoticePage>;
+    if (duel === null) return <NoticePage><h1>This duel is gone.</h1><p className="lede">The link may be mistyped, or the drawing was removed.</p><Link className="btn btn-main" to="/solo">Draw today’s word</Link><Link className="text-link" to="/">Home</Link></NoticePage>;
     return myDuels().includes(duel.id) ? <DuelResult duel={duel} onLeave={home} onAgain={slug => navigate(`/solo/${slug}`)} /> : <JudgeStream first={duel} onLeave={home} />;
 }

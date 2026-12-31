@@ -1,5 +1,5 @@
 import { getPlayerKey } from '../utils/playerKey';
-import { dayNumber, type Duel, type GhostDrawing, type TimedStroke } from './words';
+import { dayNumber, SOLO_WORDS, wordOfTheDay, type Duel, type GhostDrawing, type TimedStroke } from './words';
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
     const response = await fetch(`/api/duels${path}`, {
@@ -22,11 +22,21 @@ export const loadMine = () => call<MyRecord>('/mine');
 export const reportDrawing = (id: string, side: 'left' | 'right') => call<void>(`/${id}/report`, { side });
 
 /* What this browser remembers: its own duels, and how many days in a row it drew. */
-const MINE = 'drawoff-my-duels', STREAK = 'drawoff-daily-streak', SEEN = 'drawoff-duels-seen';
+const MINE = 'drawoff-my-duels', STREAK = 'drawoff-daily-streak', SEEN = 'drawoff-duels-seen', WORDS = 'drawoff-words-today';
 const read = <T>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? '') as T; } catch { return fallback; } };
 const write = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage is blocked; nothing is remembered */ } };
 export const myDuels = () => read<string[]>(MINE, []);
-export function rememberDuel(id: string) {
+/** Today's words, in order: the shared one first, then on through the list. */
+const drawnWords = () => { const { day, slugs } = read<{ day: number; slugs: string[] }>(WORDS, { day: 0, slugs: [] }); return day === dayNumber() ? slugs : []; };
+export const wordsDone = () => drawnWords().map(slug => SOLO_WORDS.find(entry => entry.slug === slug)?.word ?? slug);
+/** The one answer to "what next", for the home page and the result screen alike. */
+export function nextWord() {
+    const from = SOLO_WORDS.findIndex(entry => entry.slug === wordOfTheDay().slug), done = drawnWords();
+    const order = SOLO_WORDS.map((_, step) => SOLO_WORDS[(from + step) % SOLO_WORDS.length]);
+    return order.find(entry => !done.includes(entry.slug)) ?? order[0];
+}
+export function rememberDuel(id: string, slug: string) {
+    write(WORDS, { day: dayNumber(), slugs: [...drawnWords().filter(known => known !== slug), slug] });
     write(MINE, [id, ...myDuels().filter(known => known !== id)].slice(0, 20));
     const today = dayNumber(), { day, count } = read(STREAK, { day: 0, count: 0 });
     if (day !== today) write(STREAK, { day: today, count: day === today - 1 ? count + 1 : 1 });
