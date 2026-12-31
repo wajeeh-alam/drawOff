@@ -22,7 +22,7 @@ const TUTORIAL = [
     },
     {
         title: "3. Vote",
-        description: "Judging? Pick the better drawing before the 15 seconds run out. Both artists drew the same word."
+        description: "Judging? Pick the better drawing before the 15 seconds run out. No judges? The AI picks the winner."
     },
     {
         title: "4. Climb The Leaderboard",
