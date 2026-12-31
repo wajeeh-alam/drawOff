@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>drawOff channels</title>
+<link rel="icon" href="/sword.png">
+<style>
+:root{color-scheme:dark;--ink:#eef2ff;--muted:#b8c1e0;--bg:#0f1226;--surface:#181c38;--line:#343c68;--border:#7380b8;--fill:#536fd7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:32px 20px 64px}
+[hidden]{display:none!important}
+h1{margin:0;font-size:28px;line-height:1.2}
+h2{margin:40px 0 12px;font-size:19px}
+p{margin:0;color:var(--muted);max-width:68ch}
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;margin-bottom:20px}
+form{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+input,select,button{min-height:44px;padding:0 12px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--ink);font:inherit}
+button{background:var(--fill);border-color:var(--fill);font-weight:600;cursor:pointer}
+:focus-visible{outline:3px solid #a99cf2;outline-offset:2px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-size:14px;font-weight:600;color:var(--muted)}
+th:first-child,td:first-child,.text{text-align:left}
+td small{color:var(--muted);font-size:14px;margin-left:6px}
+.note{margin-top:12px;font-size:14px}
+#link{flex:1 1 320px}#link input{width:100%}
+#status{margin:12px 0}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Channels</h1>
+    <label id="range" hidden>First seen
+      <select id="days"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="0">All time</option></select>
+    </label>
+  </header>
+  <form id="login" hidden>
+    <label>Admin key <input id="key" type="password" autocomplete="current-password" required></label>
+    <button>Open</button>
+  </form>
+  <p id="status" role="status"></p>
+  <div id="report" hidden>
+    <div class="scroll" id="channels"></div>
+    <p class="note">Played: drew or voted in a finished round. Came back: opened the game again 12 hours or more after their first round. 3-day return: the share who came back within 3 days, counting only players whose first round was at least 3 days ago.</p>
+    <h2>Campaigns</h2>
+    <div class="scroll" id="campaigns"></div>
+    <h2>Make a tagged link</h2>
+    <form id="maker">
+      <label>Channel <input id="ref" placeholder="tiktok" maxlength="40" autocapitalize="off"></label>
+      <label>Campaign (optional) <input id="campaign" placeholder="clip-12" maxlength="40" autocapitalize="off"></label>
+      <label id="link">Link <input id="url" readonly></label>
+      <button id="copy">Copy</button>
+    </form>
+  </div>
+</main>
+<script src="/channels.js"></script>
+</body>
+</html>

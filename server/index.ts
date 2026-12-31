@@ -10,10 +10,11 @@ import rateLimit from 'express-rate-limit';
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Stroke } from '../src/types/canvas.types.js';
 import { db, initDb } from './db.js';
+import { adminEnabled, getChannels, isAdmin, recordRound, recordVisit } from './channels.js';
 import { logSecurityEvent } from './logger.js';
 import { pickRoom, START_RATING, type Outcome } from './elo.js';
 import { getLeaderboard, getRating, hashPlayerKey, recordMatch, type RatedArtist, type RatingChange } from './rating.js';
-import { scoreDrawing, validateImage, type ScoreResult } from './scoring.js';
+import { aiJudgeAvailable, scoreDrawing, validateImage, type ScoreResult } from './scoring.js';
 import { RoundRecorder, captureEnabled, initReelsDb, listCaptures, reelsTokenMatches, saveCapture } from './reels.js';
 import {
     SocketRateLimiter,
@@ -133,6 +134,11 @@ const PROMPTS = [
     'A penguin with a backpack', 'A rocket headed to the moon', 'A dragon guarding a garden', 'A tiny boat on a pond',
     'A picnic under a big tree', 'A friendly space station', 'A snowman in a scarf', 'A hot-air balloon parade',
 ];
+/**
+ * Longer window for rounds only the AI can decide: it covers one timed-out
+ * request plus its retry. The round still ends as soon as both scores arrive.
+ */
+const AI_ONLY_SCORING_WINDOW_MS = durationFromEnv('AI_ONLY_SCORING_WINDOW_MS', 24_000);
 const VOTING_DURATION_MS = durationFromEnv('VOTING_DURATION_MS', process.env.NODE_ENV === 'test' ? 1000 : 15_000);
 const RECONNECT_MS = durationFromEnv('RECONNECT_MS', 60_000);
 const identities = new Map<string, string>();
@@ -165,6 +171,8 @@ interface RoomState {
         leftReasoning?: string | null; rightReasoning?: string | null;
         aiError?: string | null;
         rated?: boolean;
+        /** False when nobody voted and the AI could not compare the drawings. */
+        judged?: boolean;
         ratings?: RatingChange[];
     } | null;
     /** Set while a round that can change ratings is in progress. */
@@ -448,6 +456,7 @@ function roomSnapshot(roomId: string, room: RoomState) {
     return {
         roomId,
         capacity: ROOM_CAPACITY,
+        aiJudge: aiJudgeAvailable,
         source: room.source,
         visibility: room.visibility,
         memberCount: participants.length,
@@ -526,15 +535,31 @@ async function scoreSide(roomId: string, room: RoomState, side: Vote, imageBase6
     if (room.aiScores.left && room.aiScores.right) finishRound(roomId, room);
 }
 
+/** True when the AI is the only possible judge. An offline judge may still return. */
+function aiJudgesAlone(room: RoomState): boolean {
+    return aiJudgeAvailable && ![...room.members.values()].some((member) => member.role === 'judge');
+}
+
+/**
+ * A missing drawing is worth 0, but a failed request says nothing about the
+ * drawing. The AI abstains then, so an outage never costs a player the round.
+ */
+function aiCanCompare(room: RoomState): boolean {
+    const sides = ['left', 'right'] as const;
+    return sides.some((side) => room.aiScores[side])
+        && sides.every((side) => room.drawingSnapshots[side] === null || room.aiScores[side]?.error === null);
+}
+
 function beginScoring(roomId: string, room: RoomState) {
-    if (room.phase !== 'voting' || room.scoringActive) return;
+    if ((room.phase !== 'voting' && room.phase !== 'drawing') || room.scoringActive) return;
+    const windowMs = aiJudgesAlone(room) ? AI_ONLY_SCORING_WINDOW_MS : AI_SCORING_WINDOW_MS;
     clearRoundTimers(room);
     room.phase = 'scoring';
     room.scoringActive = true;
-    room.roundEndsAt = Date.now() + AI_SCORING_WINDOW_MS;
+    room.roundEndsAt = Date.now() + windowMs;
     emitRoundStatus(roomId, room);
     io.to(roomId).emit('request_drawings', { room: roomId, deadline: room.roundEndsAt });
-    room.scoringTimer = setTimeout(() => finishRound(roomId, room), AI_SCORING_WINDOW_MS);
+    room.scoringTimer = setTimeout(() => finishRound(roomId, room), windowMs);
 }
 
 /** Saves the finished round for the reel studio. Never blocks the game. */
@@ -581,8 +606,9 @@ function finishRound(roomId: string, room: RoomState) {
 
     const leftScore = room.aiScores.left?.score ?? 0;
     const rightScore = room.aiScores.right?.score ?? 0;
-    if (leftScore > rightScore) room.votes.set(AI_VOTER_KEY, 'left');
-    else if (rightScore > leftScore) room.votes.set(AI_VOTER_KEY, 'right');
+    const aiVerdict = aiCanCompare(room);
+    const aiPick: Vote | 'tie' = !aiVerdict || leftScore === rightScore ? 'tie' : leftScore > rightScore ? 'left' : 'right';
+    if (aiPick !== 'tie') room.votes.set(AI_VOTER_KEY, aiPick);
 
     let leftVotes = 0;
     let rightVotes = 0;
@@ -591,7 +617,7 @@ function finishRound(roomId: string, room: RoomState) {
         else rightVotes += 1;
     }
     const winner: Vote | 'tie' = leftVotes === rightVotes
-        ? leftScore === rightScore ? 'tie' : leftScore > rightScore ? 'left' : 'right'
+        ? aiPick
         : leftVotes > rightVotes ? 'left' : 'right';
     const leftArtist = [...room.members.values()].find((member) => member.role === 'left');
     const rightArtist = [...room.members.values()].find((member) => member.role === 'right');
@@ -599,6 +625,7 @@ function finishRound(roomId: string, room: RoomState) {
     if (winningArtist) winningArtist.score += 1;
     room.lastRoundArtists = [leftArtist?.playerId, rightArtist?.playerId].filter((playerId): playerId is string => Boolean(playerId));
     const displayUntil = Date.now() + RESULT_DISPLAY_MS;
+    const judged = aiVerdict || room.votes.size > 0;
     room.result = {
         winner, leftVotes, rightVotes, displayUntil,
         roundNumber: room.roundNumber,
@@ -610,11 +637,17 @@ function finishRound(roomId: string, room: RoomState) {
         leftReasoning: room.aiScores.left?.reasoning ?? null,
         rightReasoning: room.aiScores.right?.reasoning ?? null,
         aiError: describeAiError(room),
-        // With no votes and no AI verdict nobody judged the round.
-        rated: room.ratedRound !== null && room.votes.size > 0,
+        judged,
+        rated: room.ratedRound !== null && judged,
     };
     room.roundEndsAt = displayUntil;
     io.to(roomId).emit('round_ended', room.result);
+    // Idle artists and judges who never voted did not play.
+    recordRound(room.ratedRound?.matchId ?? randomUUID(), [...room.members].flatMap(([socketId, member]) => {
+        const played = member.role === 'judge' ? room.votes.has(socketId)
+            : (member.role === 'left' ? room.historyLeft : room.historyRight).length > 0;
+        return played && member.ratingKey ? [{ visitor: member.ratingKey, role: member.role }] : [];
+    }));
     captureRound(roomId, room);
     if (room.result.rated) settleRating(roomId, room, winner);
     room.ratedRound = null;
@@ -654,7 +687,7 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     if (connectedRoleCount(room, 'left') !== 1 || connectedRoleCount(room, 'right') !== 1) {
         return { ok: false, code: 'need_artists' };
     }
-    if (eligibleVoters(room) < 1) return { ok: false, code: 'need_judge' };
+    if (eligibleVoters(room) < 1 && !aiJudgeAvailable) return { ok: false, code: 'need_judge' };
 
     clearRoundTimers(room);
     room.phase = 'drawing';
@@ -682,6 +715,8 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     }, 1_000);
     room.endTimer = setTimeout(() => {
         clearRoundTimers(room);
+        // Anyone who joined while the artists drew is a judge and gets a vote.
+        if (aiJudgesAlone(room)) return beginScoring(roomId, room);
         room.phase = 'voting';
         room.roundEndsAt = Date.now() + VOTING_DURATION_MS;
         io.to(roomId).emit('round_status', { phase: room.phase, endsAt: room.roundEndsAt, prompt: room.prompt, result: null, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
@@ -1211,215 +1246,111 @@ io.on('connection', (socket) => {
 
 
 const router = express.Router();
+/** A session counts as active for this long after its last heartbeat. */
 const INACTIVE_MS = 2 * 60_000;
+/** Coming back within this gap continues the same visit. */
+const VISIT_GAP_MS = 30 * 60_000;
 
 async function getStats() {
-    const statRes = await db.execute(
-        `SELECT visits, total_playtime_seconds FROM stats WHERE id = ?`,
-        [1]
-    );
-    const statRow = statRes.rows?.[0] ?? { visits: 0, total_playtime_seconds: 0 };
-
-    const now = Date.now();
-    const activeThreshold = now - INACTIVE_MS;
-    const activeRes = await db.execute(
-        `SELECT COUNT(*) AS count FROM sessions WHERE last_seen_at >= ?`,
-        [activeThreshold]
-    );
-    const activeCount = Number(activeRes.rows?.[0]?.count ?? 0);
-
+    const { rows } = await db.execute({
+        sql: `SELECT visits, total_playtime_seconds,
+                (SELECT COUNT(*) FROM sessions WHERE last_seen_at >= ?) AS active
+              FROM stats WHERE id = 1`,
+        args: [Date.now() - INACTIVE_MS],
+    });
     return {
-        visits: Number(statRow.visits ?? 0),
-        totalPlaytimeSeconds: Number(statRow.total_playtime_seconds ?? 0),
-        activeUsers: activeCount,
+        visits: Number(rows[0]?.visits ?? 0),
+        totalPlaytimeSeconds: Number(rows[0]?.total_playtime_seconds ?? 0),
+        activeUsers: Number(rows[0]?.active ?? 0),
     };
 }
 
-async function pruneInactive() {
-    const now = Date.now();
-    const cutoff = now - INACTIVE_MS;
-
-    const toPruneRes = await db.execute(
-        `SELECT session_id, last_seen_at FROM sessions WHERE last_seen_at < ?`,
-        [cutoff]
-    );
-    const rows = toPruneRes.rows ?? [];
-    if (rows.length === 0) return;
-
-    let totalAdd = 0;
-    for (const r of rows) {
-        const lastSeen = Number(r.last_seen_at ?? 0);
-        const deltaSec = Math.max(0, Math.floor((now - lastSeen) / 1000));
-        totalAdd += deltaSec;
-    }
-
-    const batch: { sql: string; args?: (string | number)[] }[] = [];
-
-    if (totalAdd > 0) {
-        batch.push({
-            sql: `UPDATE stats SET total_playtime_seconds = total_playtime_seconds + ? WHERE id = ?`,
-            args: [totalAdd, 1],
-        });
-    }
-
-    batch.push({
-        sql: `DELETE FROM sessions WHERE last_seen_at < ?`,
-        args: [cutoff],
-    });
-
-    await db.batch(batch); // atomic, no manual rollback needed
+/**
+ * Credit the time since the previous heartbeat. A longer gap means the tab was
+ * closed or asleep, so it adds nothing.
+ */
+function creditPlaytime(sessionId: string, now: number) {
+    return {
+        sql: `UPDATE stats SET total_playtime_seconds = total_playtime_seconds + COALESCE(
+                (SELECT MAX(0, ? - last_seen_at) / 1000 FROM sessions WHERE session_id = ? AND last_seen_at >= ?), 0)
+              WHERE id = 1`,
+        args: [now, sessionId, now - INACTIVE_MS],
+    };
 }
 
-router.post("/api/stats/visit", async (req, res) => {
-    const sessionId = sanitizeSessionId(req.body?.sessionId ?? req.query?.sessionId);
-    if (!sessionId) {
-        logSecurityEvent({
-            event: 'invalid_input',
-            source: req.ip,
-            details: { path: '/api/stats/visit', reason: 'invalid_session_id' },
-        });
-        return res.status(400).json({ ok: false, error: "missing or invalid sessionId" });
-    }
-
-    await pruneInactive();
-
-    const existingRes = await db.execute(
-        `SELECT 1 FROM sessions WHERE session_id = ?`,
-        [sessionId]
-    );
-    if (existingRes.rows && existingRes.rows.length > 0) {
-        return res.json({ ...(await getStats()), ok: true, recorded: false });
-    }
-
+// Each update is one atomic batch, so overlapping requests cannot count twice.
+async function touchSession(sessionId: string) {
     const now = Date.now();
-    try {
-        await db.batch([
-            {
-                sql: `INSERT INTO sessions (session_id, started_at, last_seen_at) VALUES (?, ?, ?)`,
-                args: [sessionId, now, now],
-            },
-            {
-                sql: `UPDATE stats SET visits = visits + 1 WHERE id = ?`,
-                args: [1],
-            },
-        ]);
-    } catch {
-        return res.status(500).json({ ok: false, error: "db error" });
-    }
-
-    return res.json({ ...(await getStats()), ok: true, recorded: true });
-});
-
-router.post("/api/stats/heartbeat", async (req, res) => {
-    const sessionId = sanitizeSessionId(req.body?.sessionId ?? req.query?.sessionId);
-    if (!sessionId) {
-        logSecurityEvent({
-            event: 'invalid_input',
-            source: req.ip,
-            details: { path: '/api/stats/heartbeat', reason: 'invalid_session_id' },
-        });
-        return res.status(400).json(await getStats());
-    }
-
-    const now = Date.now();
-    const rowRes = await db.execute(
-        `SELECT started_at, last_seen_at FROM sessions WHERE session_id = ?`,
-        [sessionId]
-    );
-    const row = rowRes.rows?.[0];
-
-    if (!row) {
-        await db.execute(
-            `INSERT INTO sessions (session_id, started_at, last_seen_at) VALUES (?, ?, ?)`,
-            [sessionId, now, now]
-        );
-        await pruneInactive();
-        return res.json(await getStats());
-    }
-
-    const lastSeen = Number(row.last_seen_at ?? 0);
-    const deltaSeconds = Math.max(0, Math.floor((now - lastSeen) / 1000));
-
-    if (deltaSeconds > 0) {
-        try {
-            await db.batch([
-                {
-                    sql: `UPDATE sessions SET last_seen_at = ? WHERE session_id = ?`,
-                    args: [now, sessionId],
-                },
-                {
-                    sql: `UPDATE stats SET total_playtime_seconds = total_playtime_seconds + ? WHERE id = ?`,
-                    args: [deltaSeconds, 1],
-                },
-            ]);
-        } catch {
-            return res.status(500).json({ ok: false, error: "db error" });
-        }
-    } else {
-        await db.execute(
-            `UPDATE sessions SET last_seen_at = ? WHERE session_id = ?`,
-            [now, sessionId]
-        );
-    }
-
-    await pruneInactive();
-    return res.json(await getStats());
-});
-
-router.post("/api/stats/session/end", async (req, res) => {
-    const sessionId = sanitizeSessionId(req.body?.sessionId ?? req.query?.sessionId);
-    if (!sessionId) {
-        logSecurityEvent({
-            event: 'invalid_input',
-            source: req.ip,
-            details: { path: '/api/stats/session/end', reason: 'invalid_session_id' },
-        });
-        return res.status(400).json(await getStats());
-    }
-
-    const now = Date.now();
-    const rowRes = await db.execute(
-        `SELECT last_seen_at FROM sessions WHERE session_id = ?`,
-        [sessionId]
-    );
-    const row = rowRes.rows?.[0];
-
-    if (!row) {
-        await pruneInactive();
-        return res.json(await getStats());
-    }
-
-    const lastSeen = Number(row.last_seen_at ?? 0);
-    const deltaSeconds = Math.max(0, Math.floor((now - lastSeen) / 1000));
-
-    try {
-        const batch: { sql: string; args: (string | number)[] }[] = [];
-        if (deltaSeconds > 0) {
-            batch.push({
-                sql: `UPDATE stats SET total_playtime_seconds = total_playtime_seconds + ? WHERE id = ?`,
-                args: [deltaSeconds, 1],
-            });
-        }
-        batch.push({
-            sql: `DELETE FROM sessions WHERE session_id = ?`,
+    await db.batch([
+        { sql: `DELETE FROM sessions WHERE last_seen_at < ?`, args: [now - VISIT_GAP_MS] },
+        creditPlaytime(sessionId, now),
+        {
+            sql: `UPDATE stats SET visits = visits + 1
+                  WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM sessions WHERE session_id = ?)`,
             args: [sessionId],
-        });
-        await db.batch(batch);
-    } catch {
-        return res.status(500).json({ ok: false, error: "db error" });
-    }
+        },
+        {
+            sql: `INSERT INTO sessions (session_id, started_at, last_seen_at) VALUES (?, ?, ?)
+                  ON CONFLICT(session_id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
+            args: [sessionId, now, now],
+        },
+    ], 'write');
+}
 
-    await pruneInactive();
-    return res.json(await getStats());
-});
+/** Mark a session inactive but keep it, so a refresh is not a second visit. */
+async function endSession(sessionId: string) {
+    const now = Date.now();
+    await db.batch([
+        creditPlaytime(sessionId, now),
+        {
+            sql: `UPDATE sessions SET last_seen_at = ? WHERE session_id = ? AND last_seen_at >= ?`,
+            args: [now - INACTIVE_MS - 1, sessionId, now - INACTIVE_MS],
+        },
+    ], 'write');
+}
 
-router.get("/api/stats", async (req, res) => {
-    await pruneInactive();
-    return res.json(await getStats());
+function statsRoute(update: (sessionId: string) => Promise<void>): express.RequestHandler {
+    return async (req, res) => {
+        const sessionId = sanitizeSessionId(req.body?.sessionId ?? req.query?.sessionId);
+        if (!sessionId) {
+            logSecurityEvent({
+                event: 'invalid_input',
+                source: req.ip,
+                details: { path: req.path, reason: 'invalid_session_id' },
+            });
+            res.status(400).json({ ok: false, error: 'missing or invalid sessionId' });
+            return;
+        }
+        await update(sessionId);
+        res.json(await getStats());
+    };
+}
+
+router.post('/api/stats/visit', statsRoute(touchSession));
+router.post('/api/stats/heartbeat', statsRoute(touchSession));
+router.post('/api/stats/session/end', statsRoute(endSession));
+
+router.get('/api/stats', async (_req, res) => {
+    res.json(await getStats());
 });
 
 router.get('/api/leaderboard', async (_req, res) => {
     res.json({ players: await getLeaderboard() });
+});
+
+router.post('/api/visit', async (req, res) => {
+    const visitor = hashPlayerKey(req.body?.playerKey);
+    if (!visitor) return res.status(400).json({ ok: false, error: 'missing or invalid playerKey' });
+    await recordVisit(visitor, req.body);
+    return res.status(204).end();
+});
+
+router.get('/api/channels', async (req, res) => {
+    if (!adminEnabled()) return res.status(503).json({ ok: false, error: 'ADMIN_KEY is not set' });
+    if (!isAdmin(req.headers.authorization)) return res.status(401).json({ ok: false, error: 'unauthorized' });
+    const days = Number(req.query.days);
+    res.set('Cache-Control', 'no-store');
+    return res.json(await getChannels(Number.isFinite(days) ? days : 0));
 });
 
 // Finished rounds for the local reel studio. Disabled unless REELS_TOKEN is set.

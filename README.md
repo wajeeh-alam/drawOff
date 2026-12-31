@@ -1,6 +1,6 @@
 # drawOff
 
-A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. Results show for eight seconds before another round can start. A host starts once both artists and at least one judge are connected.
+A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. Results show for eight seconds before another round can start. A host starts once both artists are connected. With `GEMINI_API_KEY` set, two players are enough: the AI judges alone and the voting phase is skipped. Without it, at least one human judge is needed.
 
 ## Run locally
 
@@ -12,11 +12,13 @@ npm --prefix server install
 npm run dev
 ```
 
-Open http://localhost:5173. Statistics use a local SQLite file by default; Turso credentials in `server/.env` are optional. Pick a display name, then create a room and share its copied URL or complete room code. Use separate browser tabs or devices for artists and judges. The room host starts each round once both artists and a judge are connected.
+Open http://localhost:5173. Statistics use a local SQLite file by default; Turso credentials in `server/.env` are optional. Pick a display name, then create a room and share its copied URL or complete room code. Use separate browser tabs or devices for artists and judges. The room host starts each round once both artists are connected, plus a judge if AI judging is off.
 
 Copy `server/.env.example` to `server/.env` and add `GEMINI_API_KEY` to enable AI judging. Without a valid key, human voting still works and the results explain that AI feedback was unavailable. `npm --prefix server run check:gemini` verifies the configured model and key.
 
-For phones on the same Wi-Fi, open `http://YOUR_COMPUTER_LAN_IP:5173`. Vite proxies HTTP and Socket.IO to the game server, so phones never connect to their own localhost. Allow port 5173 through your local firewall if needed. For remote friends, host the frontend and proxy `/socket.io` (including WebSocket upgrades) and `/api` to the server; configure `CORS_ORIGIN` for that origin. This repository does not deploy hosting automatically.
+For phones on the same Wi-Fi, open `http://YOUR_COMPUTER_LAN_IP:5173`. Vite proxies HTTP and Socket.IO to the game server, so phones never connect to their own localhost. Allow port 5173 through your local firewall if needed. For remote friends, host the frontend and proxy `/socket.io` (including WebSocket upgrades) and `/api` to the server; configure `CORS_ORIGIN` for that origin. The hosted game is described under Deployment.
+
+If a Gemini request fails, the AI abstains instead of scoring that drawing 0. A round with no votes and no AI verdict has no winner and is not rated.
 
 ## Controls and reconnects
 
@@ -40,6 +42,18 @@ There are no accounts. Each browser keeps a random key in local storage and the 
 
 `/duel.html` is the scroll page that explains a round. It is plain HTML in `public/`, outside the React app.
 
+## Channels
+
+`/channels.html` shows, for each channel, how many people visited, played a round, and came back. Set `ADMIN_KEY` (16 characters or more) on the server and enter it on that page.
+
+- Tag every link you post: `https://drawoff.up.railway.app/?ref=tiktok&c=clip-12`. `ref` is the channel and `c` is an optional campaign, such as one clip. `utm_source` and `utm_campaign` work too. The page has a link maker.
+- Untagged visits fall back to `invite` for a shared room link, then the referring site, then `direct`. Apps often hide the referrer, so untagged posts mostly land in `direct`.
+- A visitor keeps the first channel that brought them. `unknown` means the visit request was blocked but the person played.
+- A visitor is one browser. Someone who opens a link inside an app and later returns in Safari counts as two people, so return numbers are a minimum.
+- The server stores the hashed player key, channel, campaign, and times. It stores no IP addresses or full referrer URLs.
+
+`plays` keeps the round id and role of everyone who drew or voted. For rated rounds the id equals `rated_matches.match_id`.
+
 ## Reels
 
 Every finished round is saved for the reel studio: each stroke, undo, redo, and judge vote with its timing, the prompt, the names, and the votes and AI verdicts. Rounds where nobody drew are skipped, and only the newest 500 are kept (`REEL_CAPTURE_LIMIT`). Set `REEL_CAPTURE=off` to stop capturing.
@@ -47,6 +61,14 @@ Every finished round is saved for the reel studio: each stroke, undo, redo, and 
 The studio in `studio/` runs on your own machine, not on the game server. It pulls rounds through `GET /api/reels/rounds`, which stays disabled until the server has a `REELS_TOKEN` of at least 16 characters. It replays each round as a 1080×1920 timelapse with the vote and the AI judge's verdict. Gemini ranks the review queue, and you preview music, approve, or reject each reel. See [studio/README.md](studio/README.md).
 
 ## Deployment
+
+The live game is https://drawoff.up.railway.app. Railway deploys every push to `main`; the build command, start command, health check, and variables are set on the Railway service, not in this repository. A deploy restarts the server and ends games in progress. `vercel.json` redirects the old Vercel address there, because Vercel only served the frontend.
+
+After a deploy, play one unrated round against it (about 80 seconds):
+
+```sh
+node tests/live.mjs https://drawoff.up.railway.app
+```
 
 drawOff deploys as one always-on Node service. The Express process serves the built Vite frontend, `/api/stats/*`, and Socket.IO from the same origin.
 
@@ -56,7 +78,7 @@ npm run build:all
 npm --prefix server start
 ```
 
-Use Node.js 24 or newer. Configure `GEMINI_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CORS_ORIGIN`, and (for the reel studio) `REELS_TOKEN` on the host. Optional variables are `SCORING_MODEL`, `DEBUG_SCORING`, `PORT`, and the round-duration overrides documented in `server/.env.example`.
+Use Node.js 24 or newer. Configure `GEMINI_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `CORS_ORIGIN` on the host. Set `ADMIN_KEY` to open the channel report and `REELS_TOKEN` for the reel studio. Optional variables are `SCORING_MODEL`, `DEBUG_SCORING`, `PORT`, and the round-duration overrides documented in `server/.env.example`.
 
 Run exactly one always-on server instance for now. Room, reconnect, and round state is held in memory; multiple instances need shared room storage plus a Socket.IO adapter, and sleeping instances drop active games.
 

@@ -50,6 +50,28 @@ export async function initDb() {
     )
   `);
 
+  // Acquisition: see channels.ts. `visitor` is the same hash as `player_key`.
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS visitors (
+      visitor TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      campaign TEXT NOT NULL,
+      first_seen_at INTEGER NOT NULL
+    )
+  `);
+  await db.execute(`CREATE TABLE IF NOT EXISTS visits (visitor TEXT NOT NULL, at INTEGER NOT NULL)`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS visits_by_visitor ON visits (visitor, at)`);
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS plays (
+      round_id TEXT NOT NULL,
+      visitor TEXT NOT NULL,
+      role TEXT NOT NULL,
+      played_at INTEGER NOT NULL,
+      PRIMARY KEY (round_id, visitor)
+    )
+  `);
+  await db.execute(`CREATE INDEX IF NOT EXISTS plays_by_visitor ON plays (visitor, played_at)`);
+
   await db.execute(
     `INSERT OR IGNORE INTO stats (id, visits, total_playtime_seconds) VALUES (1, 0, 0)`
   );
