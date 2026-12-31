@@ -1,5 +1,6 @@
 import { memo, useEffect, useId, useRef, useState, type FormEvent, type JSX } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Brand } from '../components/brand';
 import { Leaderboard } from '../components/leaderboard';
 import { News } from '../components/news';
 import { StatsPanel } from '../components/statsPanel';
@@ -16,11 +17,8 @@ const isValidName = (value: string) => value.length >= 2 && value.length <= 24;
 const Words = memo(function Words({ side }: { side: 'left' | 'right' }) {
     const copy = side === 'right';
     const Title = copy ? 'div' : 'h1', Line = copy ? 'div' : 'h2';
-    const tabIndex = copy ? -1 : undefined;
     return (
         <div className={`split-words split-words-${side}`} aria-hidden={copy || undefined}>
-            <span className="split-brand">drawOff</span>
-            <nav className="split-nav" aria-label="Rooms"><Link to="/create" tabIndex={tabIndex}>Private room</Link><Link to="/join" tabIndex={tabIndex}>Join with a code</Link></nav>
             <Title className="split-title" data-scene="-1 .5"><span><i>Draw fast. </i></span><span><i>Vote out </i></span><span><i>the trash.</i></span></Title>
             <Line className="split-line" data-scene=".95 2.15">Both artists got “Bunny.”</Line>
             <div className="split-number" data-scene=".95 2.15"><b data-text="clock">60</b></div>
@@ -119,8 +117,9 @@ export default function Home(): JSX.Element {
                 <div className="split-stage">
                     <canvas role="img" aria-label="One bunny drawn by two artists: Nova’s half is neat, Pip’s half is angry and holds a sword." />
                     <Words side="left" /><Words side="right" />
+                    <span className="page-brand"><Brand /></span>
+                    <nav className="split-ui split-nav" aria-label="Rooms" data-scene="-1 5.3"><Link to="/create">Private room</Link><Link to="/join">Join with a code</Link></nav>
                     <div className="split-ui split-start" data-scene="-1 .5"><PlayForm {...form} startOpen={known} /></div>
-                    <p className="split-ui split-cue" data-scene="-1 .4">Press a side to pull it</p>
                     <div className="split-ui split-end" data-scene="5.5 99">
                         <h2>Beat that.</h2>
                         <PlayForm {...form} startOpen />

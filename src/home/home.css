@@ -1,12 +1,6 @@
-@font-face { font-family: 'Schibsted Grotesk'; font-weight: 400 900; font-display: swap; src: url(/fonts/schibsted-grotesk-latin-wght-normal.woff2) format('woff2'); }
-
 html.on-home, html.on-home body { background: #b5164a; }
 
 .split-home {
-    --edge: clamp(20px, 3vw, 44px);
-    --ink: #1b1840;
-    --ring: #4338ca;
-    --settle: cubic-bezier(.22, 1, .36, 1);
     color: var(--ink);
     font: 500 17px/1.45 'Schibsted Grotesk', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -21,25 +15,25 @@ html.on-home, html.on-home body { background: #b5164a; }
 /* Words. Both copies sit in exactly the same place. */
 .split-words { position: absolute; inset: 0; pointer-events: none; color: var(--ink); }
 .split-words-left { color: #fff; }
-.split-brand { position: absolute; left: var(--edge); top: 22px; font-size: 24px; line-height: 1.45; font-weight: 800; letter-spacing: -.045em; }
-.split-nav { position: absolute; right: var(--edge); top: 17px; display: flex; gap: 24px; pointer-events: auto; }
 .split-title, .split-line, .split-number, .split-end h2 { font-weight: 800; letter-spacing: -.045em; line-height: .92; }
 .split-title { position: absolute; left: var(--edge); bottom: calc(132px + env(safe-area-inset-bottom)); margin-left: -.04em !important; font-size: clamp(50px, min(9vw, 16.5vh), 150px); opacity: 0; translate: 0 -28px; transition: opacity .22s, translate .5s var(--settle); }
 .split-title span { display: block; overflow: clip; padding: .04em .04em .1em; margin-bottom: -.14em; }
 .split-title i { display: inline-block; font-style: normal; }
-.split-line { position: absolute; left: var(--edge); top: 84px; max-width: calc(100% - 2 * var(--edge)); font-size: clamp(40px, min(6.4vw, 11vh), 104px); text-wrap: balance; opacity: 0; translate: 0 28px; transition: opacity .22s, translate .5s var(--settle); }
+.split-line { position: absolute; left: var(--edge); top: 100px; max-width: calc(100% - 2 * var(--edge)); font-size: clamp(40px, min(6.4vw, 11vh), 104px); text-wrap: balance; opacity: 0; translate: 0 28px; transition: opacity .22s, translate .5s var(--settle); }
 .split-number { position: absolute; left: var(--edge); bottom: 28px; font-size: clamp(90px, min(19vw, 32vh), 300px); line-height: .76; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .22s; }
 .split-number b { font-weight: inherit; }
 .split-number small { display: block; margin-bottom: 18px; font-size: 17px; font-weight: 600; line-height: 1.2; letter-spacing: 0; }
 .split-number-right { left: auto; right: var(--edge); }
-.split-lead { position: absolute; left: var(--edge); top: calc(108px + clamp(40px, min(6.4vw, 11vh), 104px)); max-width: 19em; font-size: 18px; opacity: 0; transition: opacity .22s; }
+.split-lead { position: absolute; left: var(--edge); top: calc(124px + clamp(40px, min(6.4vw, 11vh), 104px)); max-width: 19em; font-size: 18px; opacity: 0; transition: opacity .22s; }
 .split-words .is-on { opacity: 1; translate: 0 0; }
 
 /* Controls */
+.split-nav { right: var(--edge); top: 24px; display: flex; background: var(--ink); color: #fff; }
+.split-nav a { padding: 0 18px; font-size: 16px; font-weight: 600; line-height: 44px; color: inherit; text-decoration: none; transition: background-color .18s; }
+.split-nav a:focus-visible { outline: 3px solid #fff; outline-offset: -5px; }
 .split-ui { position: absolute; opacity: 0; visibility: hidden; cursor: default; transition: opacity .2s, visibility .2s; }
 .split-ui.is-on { opacity: 1; visibility: visible; }
 .split-start { left: var(--edge); bottom: calc(48px + env(safe-area-inset-bottom)); color: #fff; --go: #fff; --go-ink: #1b1840; --go-hover: #c9c1ff; --field: #ffe3ec; }
-.split-cue { right: var(--edge); bottom: 48px; padding: 10px 16px; background: #f7f7ff; font-weight: 600; pointer-events: none; }
 .split-form { position: relative; display: inline-flex; height: 52px; }
 .split-form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .split-form input { width: 0; min-width: 0; height: 52px; padding: 0; border: 0; border-radius: 0; background: var(--field, #e6e4f7); color: #1b1840; font-size: 16px; font-weight: 500; opacity: 0; outline: 0; user-select: text; -webkit-user-select: text; transition: width .5s var(--settle), padding .5s var(--settle), opacity .2s; }
@@ -49,12 +43,11 @@ html.on-home, html.on-home body { background: #b5164a; }
 .split-form button { height: 52px; padding: 0 24px; border: 0; background: var(--go, #1b1840); color: var(--go-ink, #fff); font-size: 16px; font-weight: 600; white-space: nowrap; transition: transform .16s cubic-bezier(.2, .7, .2, 1), background-color .18s; }
 .split-form button:active { transform: translateY(1px) scale(.98); }
 .split-form [role=alert] { position: absolute; left: 0; top: calc(100% + 6px); font-size: 14px; font-weight: 600; white-space: nowrap; }
-.split-nav a, .split-links a, .split-more footer a { font-size: 16px; font-weight: 600; line-height: 44px; color: inherit; text-decoration: none; background: linear-gradient(currentColor, currentColor) 0 calc(100% - 9px) / 100% 2px no-repeat; transition: background-size .3s var(--settle); }
-.split-nav a { background-size: 0 2px; }
+.split-links a, .split-more footer a { font-size: 16px; font-weight: 600; line-height: 44px; color: inherit; text-decoration: none; background: linear-gradient(currentColor, currentColor) 0 calc(100% - 9px) / 100% 2px no-repeat; transition: background-size .3s var(--settle); }
 .split-links { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-top: 36px; }
 @media (hover: hover) {
     .split-form button:hover { background: var(--go-hover, #b5164a); }
-    .split-nav a:hover { background-size: 100% 2px; }
+    .split-nav a:hover { background: var(--raspberry); }
     .split-links a:hover, .split-more footer a:hover { background-size: 0 2px; background-position: 100% calc(100% - 9px); }
 }
 .split-end { right: 0; top: 50%; translate: 0 -50%; width: min(44vw, 520px); padding-right: var(--edge); }
@@ -92,10 +85,9 @@ html.on-home, html.on-home body { background: #b5164a; }
 .split-more footer span { margin-right: auto; font-size: 15px; }
 
 @media (max-width: 760px), (max-aspect-ratio: 9/10) {
-    .split-title { top: 78px; bottom: auto; font-size: min(15.5vw, 7.4vh); }
-    .split-line { top: 74px; font-size: min(11.5vw, 6.2vh); }
-    .split-lead { top: calc(96px + min(11.5vw, 6.2vh)); }
-    .split-cue { display: none; }
+    .split-title { top: 92px; bottom: auto; font-size: min(15.5vw, 7.4vh); }
+    .split-line { top: 88px; font-size: min(11.5vw, 6.2vh); }
+    .split-lead { top: calc(110px + min(11.5vw, 6.2vh)); }
     .split-end, .split-end.is-left { left: var(--edge); right: var(--edge); top: auto; bottom: calc(28px + env(safe-area-inset-bottom)); translate: none; width: auto; padding: 0; }
     .split-end h2 { margin-bottom: 20px; }
     .split-links { margin-top: 24px; }
@@ -109,5 +101,5 @@ html.on-home, html.on-home body { background: #b5164a; }
 .is-opening .split-title i { animation: split-open-up .8s .75s var(--settle) backwards; }
 .is-opening .split-title span:nth-child(2) i { animation-delay: .84s; }
 .is-opening .split-title span:nth-child(3) i { animation-delay: .93s; }
-.is-opening :is(.split-start, .split-brand, .split-nav, .split-cue) { animation: split-open-in .5s 1.5s backwards; }
+.is-opening :is(.split-start, .split-stage > .page-brand, .split-nav) { animation: split-open-in .5s 1.5s backwards; }
 @media (prefers-reduced-motion: reduce) { .split-home *, .split-home *::before, .split-home *::after { animation: none !important; transition: none !important; } }
