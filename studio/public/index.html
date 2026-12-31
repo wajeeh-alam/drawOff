@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>drawOff Reel Studio</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>draw<span>Off</span> <small>Reel Studio</small></h1>
+    <div class="topbar-status" id="status"></div>
+    <div class="topbar-actions">
+      <button id="sync" type="button">Sync rounds</button>
+      <button id="fill-music" type="button" hidden>Add music to reels without it</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="queue">
+      <nav class="tabs" id="tabs" aria-label="Filter reels"></nav>
+      <ol class="reel-list" id="list"></ol>
+      <p class="keys">↑/↓ or J/K to move · A approve · X reject · Space play</p>
+    </aside>
+
+    <section class="detail" id="detail">
+      <div class="empty" id="empty">
+        <h2>No reels yet</h2>
+        <p id="empty-copy"></p>
+        <button id="sample" type="button">Add a sample round</button>
+      </div>
+
+      <div class="editor" id="editor" hidden>
+        <div class="player">
+          <div class="frame">
+            <video id="video" playsinline muted loop></video>
+            <img id="cover" alt="">
+            <div class="frame-note" id="frame-note"></div>
+          </div>
+          <audio id="audio" preload="auto"></audio>
+          <div class="player-controls">
+            <button id="play" type="button">Play</button>
+            <span id="time">0:00</span>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="title-row">
+            <h2 id="prompt"></h2>
+            <span class="badge" id="state-badge"></span>
+          </div>
+          <p class="meta" id="meta"></p>
+          <div class="rank" id="rank"></div>
+
+          <fieldset>
+            <legend>Music</legend>
+            <p class="hint" id="music-hint"></p>
+            <label>Track
+              <select id="track"></select>
+            </label>
+            <div class="row">
+              <label>Start at <input id="offset" type="range" min="0" max="120" step="0.5" value="0"> <output id="offset-out">0.0s</output></label>
+              <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" value="0.9"></label>
+            </div>
+            <div class="row">
+              <button id="save-music" type="button" class="primary">Save music</button>
+              <span class="hint" id="music-state"></span>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Video</legend>
+            <label>Hook text in the intro (optional)
+              <input id="hook" type="text" maxlength="80" placeholder="e.g. The judge was ruthless">
+            </label>
+            <div class="row">
+              <label class="check"><input id="names" type="checkbox"> Show player names</label>
+              <button id="use-hook" type="button" hidden>Use Gemini's hook</button>
+              <button id="rerender" type="button">Re-render</button>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Review</legend>
+            <div class="row">
+              <button id="approve" type="button" class="primary">Approve (A)</button>
+              <button id="reject" type="button" class="danger">Reject (X)</button>
+              <button id="unreview" type="button">Back to review</button>
+            </div>
+            <p class="hint" id="export-note"></p>
+          </fieldset>
+
+          <fieldset>
+            <legend>Post</legend>
+            <label>Caption
+              <textarea id="caption" rows="3"></textarea>
+            </label>
+            <div class="row">
+              <button id="copy-caption" type="button">Copy caption</button>
+              <a id="download" class="button" href="#">Download</a>
+              <button id="reveal" type="button">Show in Finder</button>
+            </div>
+            <div class="row" id="posted"></div>
+          </fieldset>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

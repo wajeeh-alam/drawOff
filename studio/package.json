@@ -1,0 +1,19 @@
+{
+  "name": "drawoff-reel-studio",
+  "private": true,
+  "type": "module",
+  "description": "Local tool that turns captured drawOff rounds into vertical reels.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "demo-round": "node scripts/demo-round.mjs",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^3.12.0",
+    "@napi-rs/canvas": "^1.2.1",
+    "socket.io-client": "^4.8.4"
+  }
+}

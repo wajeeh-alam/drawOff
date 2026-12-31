@@ -15,6 +15,7 @@ import { logSecurityEvent } from './logger.js';
 import { pickRoom, START_RATING, type Outcome } from './elo.js';
 import { getLeaderboard, getRating, hashPlayerKey, recordMatch, type RatedArtist, type RatingChange } from './rating.js';
 import { aiJudgeAvailable, scoreDrawing, validateImage, type ScoreResult } from './scoring.js';
+import { RoundRecorder, captureEnabled, initReelsDb, listCaptures, reelsTokenMatches, saveCapture } from './reels.js';
 import {
     SocketRateLimiter,
     sanitizeRoomId,
@@ -195,6 +196,8 @@ interface RoomState {
     aiScores: Record<Vote, ScoreResult | null>;
     scoringActive: boolean;
     hasStarted: boolean;
+    /** Logs the current round for the reel studio. */
+    recorder: RoundRecorder | null;
     endTimer: NodeJS.Timeout | undefined;
     tickTimer: NodeJS.Timeout | undefined;
     scoringTimer: NodeJS.Timeout | undefined;
@@ -251,6 +254,7 @@ function createRoom(roomId: string | undefined = undefined, source: RoomSource =
         aiScores: { left: null, right: null },
         scoringActive: false,
         hasStarted: false,
+        recorder: null,
         endTimer: undefined,
         tickTimer: undefined,
         scoringTimer: undefined,
@@ -558,6 +562,41 @@ function beginScoring(roomId: string, room: RoomState) {
     room.scoringTimer = setTimeout(() => finishRound(roomId, room), windowMs);
 }
 
+/** Saves the finished round for the reel studio. Never blocks the game. */
+function captureRound(roomId: string, room: RoomState) {
+    const recorder = room.recorder;
+    const result = room.result;
+    room.recorder = null;
+    if (!recorder || !result || !room.prompt) return;
+    saveCapture({
+        version: 1,
+        id: randomUUID(),
+        createdAt: Date.now(),
+        visibility: room.visibility,
+        roundNumber: room.roundNumber,
+        prompt: room.prompt,
+        drawingMs: ROUND_DURATION_MS,
+        votingMs: VOTING_DURATION_MS,
+        votingStartsAt: ROUND_DURATION_MS,
+        left: { name: result.leftArtist?.displayName ?? 'Left' },
+        right: { name: result.rightArtist?.displayName ?? 'Right' },
+        events: recorder.events,
+        votes: recorder.votes,
+        result: {
+            winner: result.winner,
+            // People only: the AI's verdict is in the scores below.
+            leftVotes: voteTally(room).leftVotes,
+            rightVotes: voteTally(room).rightVotes,
+            leftScore: room.aiScores.left && !room.aiScores.left.error ? room.aiScores.left.score : null,
+            rightScore: room.aiScores.right && !room.aiScores.right.error ? room.aiScores.right.score : null,
+            leftReasoning: result.leftReasoning ?? null,
+            rightReasoning: result.rightReasoning ?? null,
+        },
+    }).catch((error: unknown) => {
+        console.error(`Failed to save round capture for ${roomId}:`, error instanceof Error ? error.message : error);
+    });
+}
+
 function finishRound(roomId: string, room: RoomState) {
     if (room.phase !== 'scoring') return;
     clearRoundTimers(room);
@@ -609,6 +648,7 @@ function finishRound(roomId: string, room: RoomState) {
             : (member.role === 'left' ? room.historyLeft : room.historyRight).length > 0;
         return played && member.ratingKey ? [{ visitor: member.ratingKey, role: member.role }] : [];
     }));
+    captureRound(roomId, room);
     if (room.result.rated) settleRating(roomId, room, winner);
     room.ratedRound = null;
     // Keep standings canonical during the reveal without mutating roles.
@@ -656,6 +696,7 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     room.result = null;
     room.hasStarted = true;
     room.ratedRound = ratedRoundFor(room);
+    room.recorder = captureEnabled() ? new RoundRecorder() : null;
     room.votes.clear();
     room.drawingSnapshots = { left: null, right: null };
     room.aiScores = { left: null, right: null };
@@ -692,6 +733,7 @@ function cancelRound(roomId: string, room: RoomState, reason: 'artist_disconnect
         settleRating(roomId, room, room.ratedRound.left.playerId === leaverId ? 'right' : 'left', true);
     }
     room.ratedRound = null;
+    room.recorder = null;
     clearRoundTimers(room);
     room.phase = 'lobby';
     room.prompt = null;
@@ -1001,6 +1043,7 @@ io.on('connection', (socket) => {
         if (data.vote !== 'left' && data.vote !== 'right') return;
 
         room.votes.set(socket.id, data.vote); // One current vote per judge; subsequent votes replace it.
+        room.recorder?.vote(room.members.get(socket.id)!.playerId, data.vote);
         emitVoteStatus(cleanRoomId, room);
     });
 
@@ -1035,6 +1078,7 @@ io.on('connection', (socket) => {
             roomState.historyRight.push(stroke);
             roomState.indexRight = roomState.historyRight.length - 1;
         }
+        roomState.recorder?.draw(data.side, stroke);
 
         socket.to(cleanRoomId).emit('opponent_draw', {
             side: data.side,
@@ -1120,9 +1164,15 @@ io.on('connection', (socket) => {
         if (side !== 'left' && side !== 'right') return;
 
         if (side === 'left') {
-            if (roomState.indexLeft + 1 < roomState.historyLeft.length) roomState.indexLeft += 1;
+            if (roomState.indexLeft + 1 < roomState.historyLeft.length) {
+                roomState.indexLeft += 1;
+                roomState.recorder?.redo(side);
+            }
         } else {
-            if (roomState.indexRight + 1 < roomState.historyRight.length) roomState.indexRight += 1;
+            if (roomState.indexRight + 1 < roomState.historyRight.length) {
+                roomState.indexRight += 1;
+                roomState.recorder?.redo(side);
+            }
         }
 
         socket.to(cleanRoomId).emit('redo', { room: cleanRoomId });
@@ -1145,9 +1195,15 @@ io.on('connection', (socket) => {
         if (side !== 'left' && side !== 'right') return;
 
         if (side === 'left') {
-            if (roomState.indexLeft >= 0) roomState.indexLeft -= 1;
+            if (roomState.indexLeft >= 0) {
+                roomState.indexLeft -= 1;
+                roomState.recorder?.undo(side);
+            }
         } else {
-            if (roomState.indexRight >= 0) roomState.indexRight -= 1;
+            if (roomState.indexRight >= 0) {
+                roomState.indexRight -= 1;
+                roomState.recorder?.undo(side);
+            }
         }
 
         socket.to(cleanRoomId).emit('undo', { room: cleanRoomId });
@@ -1297,6 +1353,20 @@ router.get('/api/channels', async (req, res) => {
     return res.json(await getChannels(Number.isFinite(days) ? days : 0));
 });
 
+// Finished rounds for the local reel studio. Disabled unless REELS_TOKEN is set.
+router.get('/api/reels/rounds', async (req, res, next) => {
+    const auth = reelsTokenMatches(req.get('authorization'));
+    if (auth === null) return next();
+    if (!auth) {
+        logSecurityEvent({ event: 'reels_unauthorized', severity: 'warn', source: req.ip, details: {} });
+        return res.status(401).json({ ok: false, error: 'unauthorized' });
+    }
+    const after = Number(req.query.after ?? 0);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 20) || 20));
+    const rounds = await listCaptures(Number.isFinite(after) ? after : 0, limit);
+    res.json({ ok: true, rounds });
+});
+
 app.use(router);
 
 // In the production build this process also serves Vite's output, keeping the
@@ -1345,6 +1415,7 @@ app.use((err: unknown, req: express.Request, res: express.Response, _next: expre
 (async () => {
     try {
         await initDb();
+        await initReelsDb();
         server.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
             console.log(staticFrontendEnabled

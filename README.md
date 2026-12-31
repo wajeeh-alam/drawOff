@@ -54,6 +54,12 @@ There are no accounts. Each browser keeps a random key in local storage and the 
 
 `plays` keeps the round id and role of everyone who drew or voted. For rated rounds the id equals `rated_matches.match_id`.
 
+## Reels
+
+Every finished round is saved for the reel studio: each stroke, undo, redo, and judge vote with its timing, the prompt, the names, and the votes and AI verdicts. Rounds where nobody drew are skipped, and only the newest 500 are kept (`REEL_CAPTURE_LIMIT`). Set `REEL_CAPTURE=off` to stop capturing.
+
+The studio in `studio/` runs on your own machine, not on the game server. It pulls rounds through `GET /api/reels/rounds`, which stays disabled until the server has a `REELS_TOKEN` of at least 16 characters. It replays each round as a 1080×1920 timelapse with the vote and the AI judge's verdict. Gemini ranks the review queue, and you preview music, approve, or reject each reel. See [studio/README.md](studio/README.md).
+
 ## Deployment
 
 The live game is https://drawoff.up.railway.app. Railway deploys every push to `main`; the build command, start command, health check, and variables are set on the Railway service, not in this repository. A deploy restarts the server and ends games in progress. `vercel.json` redirects the old Vercel address there, because Vercel only served the frontend.
@@ -72,7 +78,7 @@ npm run build:all
 npm --prefix server start
 ```
 
-Use Node.js 24 or newer. Configure `GEMINI_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `CORS_ORIGIN` on the host. Set `ADMIN_KEY` to open the channel report. Optional variables are `SCORING_MODEL`, `DEBUG_SCORING`, `PORT`, and the round-duration overrides documented in `server/.env.example`.
+Use Node.js 24 or newer. Configure `GEMINI_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `CORS_ORIGIN` on the host. Set `ADMIN_KEY` to open the channel report and `REELS_TOKEN` for the reel studio. Optional variables are `SCORING_MODEL`, `DEBUG_SCORING`, `PORT`, and the round-duration overrides documented in `server/.env.example`.
 
 Run exactly one always-on server instance for now. Room, reconnect, and round state is held in memory; multiple instances need shared room storage plus a Socket.IO adapter, and sleeping instances drop active games.
 
