@@ -48,7 +48,7 @@ Public matchmaking rounds are rated with Elo. Private rooms never are.
 
 - Everyone starts at 1000. K is 40 for the first 10 rated rounds, then 24. Ratings cannot fall below 100.
 - **Find a match** prefers rooms whose average rating is within 200 points, fullest first, and falls back to any open room.
-- Leaving while drawing cancels the round without a rating. Leaving once voting opens is a loss, because the live tally already shows who is behind.
+- Leaving while drawing ends the round without a rating. If the other artist has drawn something, they are shown the result as its winner. Leaving once voting opens is a loss, because the live tally already shows who is behind.
 - Rounds with no votes and no AI verdict, rounds where an artist left the canvas blank, and rounds where both artists share a browser are not rated.
 - Public rooms start by themselves 10 seconds after they are ready (`AUTO_START_MS`), unless an artist drew nothing last time.
 - The leaderboard (`GET /api/leaderboard`) lists the top 10 players with at least three rated rounds.

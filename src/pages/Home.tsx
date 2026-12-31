@@ -125,7 +125,7 @@ export default function Home(): JSX.Element {
             <div className="split-more">
                 <Leaderboard />
                 <div className="split-aside"><StatsPanel /><News /></div>
-                <footer><span>Nova, Pip and their votes are a sample round.</span><a href="/duel.html">Watch a full round</a><a href="https://github.com/wajeeh-alam/drawOff">GitHub</a></footer>
+                <footer><span>Nova, Pip and their votes are a sample round.</span><Link to="/d/house-bunny">See a finished duel</Link><a href="https://github.com/wajeeh-alam/drawOff">GitHub</a></footer>
             </div>
         </main>
     );

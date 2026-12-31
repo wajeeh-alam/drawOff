@@ -52,17 +52,17 @@ export function DuelResult({ duel: first, fresh = false, unsigned = false, notic
         <main className="game solo phase-results" data-winner={winner ?? undefined}>
             <GameBar title={title} onLeave={onLeave} leaveLabel="Home" note={note} />
             <div className={`result-actions${over ? '' : ' is-waiting'}`} inert={!over}>
-                {!signed && <form className="sign-form" onSubmit={sign} noValidate>
+                <button className="btn btn-main" onClick={() => void invite()}>{copied || 'Challenge a friend'}</button>
+                <button className="btn btn-main" onClick={() => onAgain(next.slug)}>Next: {next.word}</button>
+                <button className="btn btn-soft" onClick={card}>Save the picture</button>
+                                <Link className="text-link" to="/judge">Judge other duels</Link>
+            </div>
+            {over && !signed && <form className="sign-form" onSubmit={sign} noValidate>
                     <label htmlFor="sign">Signed “{duel.left.name}”. Use your own name?</label>
                     <input id="sign" value={name} maxLength={24} autoComplete="nickname" placeholder="Your name" aria-invalid={problem ? true : undefined} onChange={event => { setName(event.target.value); setProblem(''); }} />
                     <button className="btn btn-soft" type="submit">Sign it</button>
                     {problem && <p className="is-error" role="alert">{problem}</p>}
                 </form>}
-                <button className="btn btn-main" onClick={() => void invite()}>{copied || 'Challenge a friend'}</button>
-                <button className="btn btn-soft" onClick={card}>Save the picture</button>
-                <button className="btn btn-soft" onClick={() => onAgain(next.slug)}>Next word: {next.word}</button>
-                <Link className="text-link" to="/judge">Judge other duels</Link>
-            </div>
             <DuelBoards duel={duel} at={fresh ? Math.min(1, revealed / .55) : undefined} winner={winner} heading={side => <><h2>{duel[side].name}{side === 'left' && <small>You</small>}</h2>{over && votes > 0 && <b className="board-votes">{people[side]}<small>{people[side] === 1 ? 'vote' : 'votes'}</small></b>}</>}>
                 {side => ai && <div className="board-verdict"><p><ScoreCount value={ai[side]} at={(revealed - .55) / .35 > 0 ? (revealed - .55) / .35 : 0} /><span>AI score</span></p><p>{over && ((side === 'left' ? ai.leftReason : ai.rightReason) ?? '')}</p></div>}
             </DuelBoards>

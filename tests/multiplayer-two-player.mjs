@@ -132,6 +132,11 @@ try {
   });
   assert.equal(overruled.winner, 'Eli');
   assert.deepEqual([overruled.result.leftVotes, overruled.result.rightVotes], [1, 1]);
+  // A judge who closed the tab leaves nobody to vote, so voting is skipped.
+  dot.phases = [];
+  const emptied = await play(dot, eli, '70', '20', async () => { fay.socket.disconnect(); });
+  assert.equal(emptied.winner, 'Dot');
+  assert.ok(!dot.phases.includes('voting'), `phases ${dot.phases}`);
   console.log('PASS: two-player AI judging, ties, outages, withheld drawings, and late judges');
 } finally {
   for (const socket of sockets) socket.disconnect();

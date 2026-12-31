@@ -191,13 +191,17 @@ button { cursor: pointer; }
 .result-actions { min-height: 68px; transition: opacity .3s; }
 .result-actions.is-waiting { opacity: 0; }
 .result-actions button:disabled { opacity: .7; }
-.sign-form { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.sign-form { padding: 0 var(--edge) 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .sign-form label { margin-right: 8px; font-weight: 650; }
 .sign-form input { width: 220px; height: 52px; padding: 0 16px; border: 0; background: var(--field); font-weight: 600; }
 .sign-form input::placeholder { color: #66638a; opacity: 1; }
 .sign-form p { flex: 1 0 100%; text-align: center; }
 .board-note { padding-top: 10px; font-size: 16px; font-weight: 600; }
 .board-votes small { margin-left: 6px; font-size: 16px; font-weight: 600; letter-spacing: 0; }
+/* The match you were waiting for, over whatever you did meanwhile */
+.arrival { position: fixed; z-index: 15; left: 50%; bottom: 20px; translate: -50% 0; display: flex; align-items: center; gap: 20px; width: max-content; max-width: calc(100vw - 24px); padding: 12px 12px 12px 24px; background: var(--ink); color: #fff; animation: arrive .5s cubic-bezier(.34, 1.5, .5, 1); }
+.arrival b { font-size: 22px; font-weight: 800; line-height: 1.1; letter-spacing: -.03em; }
+@keyframes arrive { from { opacity: 0; translate: -50% 80px; } }
 /* Judges heckle; the words float over the canvas they were aimed at. */
 .reactions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
 .reactions button { min-height: 48px; padding: 0 6px; border: 0; background: var(--ink); color: #fff; font-size: 16px; font-weight: 650; transition: background-color .15s, color .15s, transform .12s; }
@@ -293,16 +297,20 @@ button { cursor: pointer; }
     .phase-drawing.as-judge .board { --paper-width: calc((100svh - 372px) / 2 * 4 / 3); }
     .phase-voting .board, .phase-scoring .board, .judging .board { --paper-width: calc((100svh - 400px) / 2 * 4 / 3); }
     .phase-results .board { --paper-width: calc((100svh - 330px) / 2 * 4 / 3); }
-    .phase-results .board.is-winner { --paper-width: calc((100svh - 420px) / 1.75 * 4 / 3); }
+    .phase-results .board.is-winner { --paper-width: calc((100svh - 470px) / 1.6 * 4 / 3); }
     .result-actions.is-waiting { display: none; }
     .board .btn { min-height: 48px; margin-top: 8px; }
     [data-winner=left] .board { background: var(--raspberry); }
     [data-winner=right] .board { background: var(--lavender); }
     .board.is-winner, .board.is-loser { scale: 1; }
     .phase-results .board.is-winner, .judging .board.is-winner { order: -1; padding-top: 24px; }
-    .phase-results .board.is-loser { --paper-width: 46%; }
+    .phase-results .board.is-loser { --paper-width: 58%; }
     .phase-results .boards, .judging .boards { padding-top: 0; }
-    .result-actions { justify-content: flex-start; } .result-actions .btn { flex: 1 1 40%; padding: 0 12px; }
+    /* Drawings first; what to do next stays within thumb reach. */
+    .phase-results .result-actions { order: 3; position: sticky; z-index: 4; bottom: 0; min-height: 0; padding: 10px var(--edge) calc(10px + env(safe-area-inset-bottom)); gap: 8px; background: var(--paper); }
+    .phase-results .result-actions .btn { min-height: 48px; }
+    .result-actions .btn { flex: 1 1 40%; padding: 0 10px; } .result-actions .text-link { margin: 0; }
+    .sign-form { order: 2; padding: 14px var(--edge); } .sign-form .btn { flex: 0 0 auto; }
 }
 /* A phone on its side: canvas left, tools right. */
 @media (max-height: 520px) and (orientation: landscape) {

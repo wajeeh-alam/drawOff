@@ -123,6 +123,19 @@ try {
   assert.equal(reason.name, quitter.name);
   assert.equal(reason.reason, 'artist_disconnected');
 
+  // Walking out on someone who has drawn hands them the round, unrated.
+  const duo = [await join('Gil', 'game_WALKED'), await join('Hal', 'game_WALKED'), await join('Ida', 'game_WALKED')];
+  const walk = event(duo[0].socket, 'round_started');
+  duo[0].socket.emit('start_round', { room: 'game_WALKED' });
+  await delay(Math.max(0, (await walk).startsAt - Date.now()) + 40);
+  const [stays, goes] = ['left', 'right'].map(side => duo.find(player => player.role === side));
+  stays.socket.emit('draw', { room: 'game_WALKED', side: 'left', drawStroke: stroke });
+  await delay(40);
+  const given = event(stays.socket, 'round_ended');
+  goes.socket.emit('leave_room', () => {});
+  const gift = await given;
+  assert.deepEqual([gift.winner, gift.leftBy, gift.rated, gift.leftArtist.displayName, gift.rightArtist.displayName], ['left', goes.name, false, stays.name, goes.name]);
+
   // Strangers start without a host pressing anything, once per lively room.
   const crowd = [await join('Dee'), await join('Eli'), await join('Fay')];
   assert.equal(new Set(crowd.map(player => player.room)).size, 1);

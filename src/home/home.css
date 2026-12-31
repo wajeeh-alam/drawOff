@@ -36,14 +36,15 @@ html.on-home, html.on-home body { background: #b5164a; }
 .split-start { left: var(--edge); bottom: calc(48px + env(safe-area-inset-bottom)); color: #fff; --go: #fff; --go-ink: #1b1840; --go-hover: #c9c1ff; --field: #ffe3ec; }
 .split-pitch { max-width: 24em; margin-bottom: 18px !important; font-size: 19px; line-height: 1.35; font-weight: 600; text-wrap: balance; }
 .split-start { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; max-width: min(100% - 2 * var(--edge), 820px); }
-.split-start .split-pitch { flex: 1 0 100%; }
+.split-start .split-pitch { flex: 1 0 100%; max-width: none; padding-right: max(0px, calc(100% - 24em)); }
 .split-start .split-solo { min-height: 64px; }
 /* Errors sit above the field, clear of the buttons around it. */
 .split-start .split-form [role=alert] { top: auto; bottom: calc(100% + 6px); padding: 8px 14px; background: var(--ink); color: #fff; font-size: 15px; }
 .split-start:has([role=alert]) :is(.split-pitch, .hero-news) { visibility: hidden; }
 /* What happened while you were away */
-.hero-news { flex: 1 0 100%; display: grid; gap: 6px; max-width: 482px; margin-bottom: 14px; padding: 18px 22px 20px; background: var(--ink); color: #fff; font-size: 17px; line-height: 1.35; }
+.hero-news { position: relative; flex: 1 0 100%; display: grid; gap: 6px; max-width: 482px; margin-bottom: 14px; padding: 18px 22px 20px; background: var(--ink); color: #fff; font-size: 17px; line-height: 1.35; }
 .hero-news b { font-size: 24px; font-weight: 800; line-height: 1.12; letter-spacing: -.03em; text-wrap: balance; }
+.hero-news a::after { content: ''; position: absolute; inset: 0; }
 .hero-news a { justify-self: start; color: #ffc93c; font-size: 19px; font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .is-returning .split-title { bottom: calc(318px + env(safe-area-inset-bottom)); font-size: clamp(40px, min(8vw, 11.8vh), 124px); }
 .split-nav .is-short { display: none; }
