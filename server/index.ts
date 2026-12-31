@@ -1162,211 +1162,92 @@ io.on('connection', (socket) => {
 
 
 const router = express.Router();
+/** A session counts as active for this long after its last heartbeat. */
 const INACTIVE_MS = 2 * 60_000;
+/** Coming back within this gap continues the same visit. */
+const VISIT_GAP_MS = 30 * 60_000;
 
 async function getStats() {
-    const statRes = await db.execute(
-        `SELECT visits, total_playtime_seconds FROM stats WHERE id = ?`,
-        [1]
-    );
-    const statRow = statRes.rows?.[0] ?? { visits: 0, total_playtime_seconds: 0 };
-
-    const now = Date.now();
-    const activeThreshold = now - INACTIVE_MS;
-    const activeRes = await db.execute(
-        `SELECT COUNT(*) AS count FROM sessions WHERE last_seen_at >= ?`,
-        [activeThreshold]
-    );
-    const activeCount = Number(activeRes.rows?.[0]?.count ?? 0);
-
+    const { rows } = await db.execute({
+        sql: `SELECT visits, total_playtime_seconds,
+                (SELECT COUNT(*) FROM sessions WHERE last_seen_at >= ?) AS active
+              FROM stats WHERE id = 1`,
+        args: [Date.now() - INACTIVE_MS],
+    });
     return {
-        visits: Number(statRow.visits ?? 0),
-        totalPlaytimeSeconds: Number(statRow.total_playtime_seconds ?? 0),
-        activeUsers: activeCount,
+        visits: Number(rows[0]?.visits ?? 0),
+        totalPlaytimeSeconds: Number(rows[0]?.total_playtime_seconds ?? 0),
+        activeUsers: Number(rows[0]?.active ?? 0),
     };
 }
 
-async function pruneInactive() {
-    const now = Date.now();
-    const cutoff = now - INACTIVE_MS;
-
-    const toPruneRes = await db.execute(
-        `SELECT session_id, last_seen_at FROM sessions WHERE last_seen_at < ?`,
-        [cutoff]
-    );
-    const rows = toPruneRes.rows ?? [];
-    if (rows.length === 0) return;
-
-    let totalAdd = 0;
-    for (const r of rows) {
-        const lastSeen = Number(r.last_seen_at ?? 0);
-        const deltaSec = Math.max(0, Math.floor((now - lastSeen) / 1000));
-        totalAdd += deltaSec;
-    }
-
-    const batch: { sql: string; args?: (string | number)[] }[] = [];
-
-    if (totalAdd > 0) {
-        batch.push({
-            sql: `UPDATE stats SET total_playtime_seconds = total_playtime_seconds + ? WHERE id = ?`,
-            args: [totalAdd, 1],
-        });
-    }
-
-    batch.push({
-        sql: `DELETE FROM sessions WHERE last_seen_at < ?`,
-        args: [cutoff],
-    });
-
-    await db.batch(batch); // atomic, no manual rollback needed
+/**
+ * Credit the time since the previous heartbeat. A longer gap means the tab was
+ * closed or asleep, so it adds nothing.
+ */
+function creditPlaytime(sessionId: string, now: number) {
+    return {
+        sql: `UPDATE stats SET total_playtime_seconds = total_playtime_seconds + COALESCE(
+                (SELECT MAX(0, ? - last_seen_at) / 1000 FROM sessions WHERE session_id = ? AND last_seen_at >= ?), 0)
+              WHERE id = 1`,
+        args: [now, sessionId, now - INACTIVE_MS],
+    };
 }
 
-router.post("/api/stats/visit", async (req, res) => {
-    const sessionId = sanitizeSessionId(req.body?.sessionId ?? req.query?.sessionId);
-    if (!sessionId) {
-        logSecurityEvent({
-            event: 'invalid_input',
-            source: req.ip,
-            details: { path: '/api/stats/visit', reason: 'invalid_session_id' },
-        });
-        return res.status(400).json({ ok: false, error: "missing or invalid sessionId" });
-    }
-
-    await pruneInactive();
-
-    const existingRes = await db.execute(
-        `SELECT 1 FROM sessions WHERE session_id = ?`,
-        [sessionId]
-    );
-    if (existingRes.rows && existingRes.rows.length > 0) {
-        return res.json({ ...(await getStats()), ok: true, recorded: false });
-    }
-
+// Each update is one atomic batch, so overlapping requests cannot count twice.
+async function touchSession(sessionId: string) {
     const now = Date.now();
-    try {
-        await db.batch([
-            {
-                sql: `INSERT INTO sessions (session_id, started_at, last_seen_at) VALUES (?, ?, ?)`,
-                args: [sessionId, now, now],
-            },
-            {
-                sql: `UPDATE stats SET visits = visits + 1 WHERE id = ?`,
-                args: [1],
-            },
-        ]);
-    } catch {
-        return res.status(500).json({ ok: false, error: "db error" });
-    }
-
-    return res.json({ ...(await getStats()), ok: true, recorded: true });
-});
-
-router.post("/api/stats/heartbeat", async (req, res) => {
-    const sessionId = sanitizeSessionId(req.body?.sessionId ?? req.query?.sessionId);
-    if (!sessionId) {
-        logSecurityEvent({
-            event: 'invalid_input',
-            source: req.ip,
-            details: { path: '/api/stats/heartbeat', reason: 'invalid_session_id' },
-        });
-        return res.status(400).json(await getStats());
-    }
-
-    const now = Date.now();
-    const rowRes = await db.execute(
-        `SELECT started_at, last_seen_at FROM sessions WHERE session_id = ?`,
-        [sessionId]
-    );
-    const row = rowRes.rows?.[0];
-
-    if (!row) {
-        await db.execute(
-            `INSERT INTO sessions (session_id, started_at, last_seen_at) VALUES (?, ?, ?)`,
-            [sessionId, now, now]
-        );
-        await pruneInactive();
-        return res.json(await getStats());
-    }
-
-    const lastSeen = Number(row.last_seen_at ?? 0);
-    const deltaSeconds = Math.max(0, Math.floor((now - lastSeen) / 1000));
-
-    if (deltaSeconds > 0) {
-        try {
-            await db.batch([
-                {
-                    sql: `UPDATE sessions SET last_seen_at = ? WHERE session_id = ?`,
-                    args: [now, sessionId],
-                },
-                {
-                    sql: `UPDATE stats SET total_playtime_seconds = total_playtime_seconds + ? WHERE id = ?`,
-                    args: [deltaSeconds, 1],
-                },
-            ]);
-        } catch {
-            return res.status(500).json({ ok: false, error: "db error" });
-        }
-    } else {
-        await db.execute(
-            `UPDATE sessions SET last_seen_at = ? WHERE session_id = ?`,
-            [now, sessionId]
-        );
-    }
-
-    await pruneInactive();
-    return res.json(await getStats());
-});
-
-router.post("/api/stats/session/end", async (req, res) => {
-    const sessionId = sanitizeSessionId(req.body?.sessionId ?? req.query?.sessionId);
-    if (!sessionId) {
-        logSecurityEvent({
-            event: 'invalid_input',
-            source: req.ip,
-            details: { path: '/api/stats/session/end', reason: 'invalid_session_id' },
-        });
-        return res.status(400).json(await getStats());
-    }
-
-    const now = Date.now();
-    const rowRes = await db.execute(
-        `SELECT last_seen_at FROM sessions WHERE session_id = ?`,
-        [sessionId]
-    );
-    const row = rowRes.rows?.[0];
-
-    if (!row) {
-        await pruneInactive();
-        return res.json(await getStats());
-    }
-
-    const lastSeen = Number(row.last_seen_at ?? 0);
-    const deltaSeconds = Math.max(0, Math.floor((now - lastSeen) / 1000));
-
-    try {
-        const batch: { sql: string; args: (string | number)[] }[] = [];
-        if (deltaSeconds > 0) {
-            batch.push({
-                sql: `UPDATE stats SET total_playtime_seconds = total_playtime_seconds + ? WHERE id = ?`,
-                args: [deltaSeconds, 1],
-            });
-        }
-        batch.push({
-            sql: `DELETE FROM sessions WHERE session_id = ?`,
+    await db.batch([
+        { sql: `DELETE FROM sessions WHERE last_seen_at < ?`, args: [now - VISIT_GAP_MS] },
+        creditPlaytime(sessionId, now),
+        {
+            sql: `UPDATE stats SET visits = visits + 1
+                  WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM sessions WHERE session_id = ?)`,
             args: [sessionId],
-        });
-        await db.batch(batch);
-    } catch {
-        return res.status(500).json({ ok: false, error: "db error" });
-    }
+        },
+        {
+            sql: `INSERT INTO sessions (session_id, started_at, last_seen_at) VALUES (?, ?, ?)
+                  ON CONFLICT(session_id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
+            args: [sessionId, now, now],
+        },
+    ], 'write');
+}
 
-    await pruneInactive();
-    return res.json(await getStats());
-});
+/** Mark a session inactive but keep it, so a refresh is not a second visit. */
+async function endSession(sessionId: string) {
+    const now = Date.now();
+    await db.batch([
+        creditPlaytime(sessionId, now),
+        {
+            sql: `UPDATE sessions SET last_seen_at = ? WHERE session_id = ? AND last_seen_at >= ?`,
+            args: [now - INACTIVE_MS - 1, sessionId, now - INACTIVE_MS],
+        },
+    ], 'write');
+}
 
-router.get("/api/stats", async (req, res) => {
-    await pruneInactive();
-    return res.json(await getStats());
+function statsRoute(update: (sessionId: string) => Promise<void>): express.RequestHandler {
+    return async (req, res) => {
+        const sessionId = sanitizeSessionId(req.body?.sessionId ?? req.query?.sessionId);
+        if (!sessionId) {
+            logSecurityEvent({
+                event: 'invalid_input',
+                source: req.ip,
+                details: { path: req.path, reason: 'invalid_session_id' },
+            });
+            res.status(400).json({ ok: false, error: 'missing or invalid sessionId' });
+            return;
+        }
+        await update(sessionId);
+        res.json(await getStats());
+    };
+}
+
+router.post('/api/stats/visit', statsRoute(touchSession));
+router.post('/api/stats/heartbeat', statsRoute(touchSession));
+router.post('/api/stats/session/end', statsRoute(endSession));
+
+router.get('/api/stats', async (_req, res) => {
+    res.json(await getStats());
 });
 
 router.get('/api/leaderboard', async (_req, res) => {
