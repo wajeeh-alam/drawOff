@@ -40,6 +40,8 @@ Public matchmaking rounds are rated with Elo. Private rooms never are.
 
 There are no accounts. Each browser keeps a random key in local storage and the server stores only its SHA-256 hash, so clearing site data starts a new rating. That also means a determined player can reset or farm a rating; real accounts are needed before ratings carry any stakes.
 
+The home page plays one sample round as you scroll: `src/home/splitScene.ts` runs the stage, `src/home/bunnies.ts` holds the two drawings as brush strokes, and `public/og.png` is a still of its first screen.
+
 `/duel.html` is the scroll page that explains a round. It is plain HTML in `public/`, outside the React app.
 
 ## Channels

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 const NEWS_UPDATES = [
     {
         date: "Dec 27",
@@ -91,55 +93,19 @@ const NEWS_UPDATES = [
     }
 ]
 
+const RECENT = 2;
+
 export function News() {
+    const [all, setAll] = useState(false);
     return (
-        <>
-            <style>
-                {`
-                    .news-scroll {
-                        scrollbar-width: thin;
-                        scrollbar-color: #6d5bd0 #222748;
-                    }
-
-                    .news-scroll::-webkit-scrollbar {
-                        width: 8px;
-                    }
-
-                    .news-scroll::-webkit-scrollbar-track {
-                        background: #222748;
-                        border-radius: 999px;
-                    }
-
-                    .news-scroll::-webkit-scrollbar-thumb {
-                        background: #6d5bd0;
-                        border-radius: 999px;
-                        border: 1px solid #222748;
-                    }
-
-                    .news-scroll::-webkit-scrollbar-thumb:hover {
-                        background: #7b6cdf;
-                    }
-                `}
-            </style>
-
-            <div className="mx-5 w-48 h-40 rounded-lg border border-[#4b5688] bg-[#222748] text-left text-white">
-                <div className="news-scroll h-[calc(100%-1.5rem)] overflow-y-auto">
-                    <h4 className="text-center my-2 text-sm font-bold">News</h4>
-                    <div className="mt-1 space-y-2">
-                        {NEWS_UPDATES.map((item, index) => (
-                            <div key={index} className="rounded border border-white/10 bg-black/10 p-2">
-                                <div className="text-[10px] uppercase tracking-wide text-gray-300"> 
-                                    {item.date}
-                                </div>
-                                <div className="text-xs font-semibold">{item.title}</div>
-                                <p className="mt-1 text-[11px] leading-4 text-gray-200">
-                                    {item.text}
-                                </p>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            </div>
-        </>
-    )
+        <section className="news" aria-labelledby="news-title">
+            <h3 id="news-title">What’s new</h3>
+            <ul>
+                {(all ? NEWS_UPDATES : NEWS_UPDATES.slice(0, RECENT)).map(item => (
+                    <li key={item.title}><time>{item.date}</time><strong>{item.title}</strong>{item.text}</li>
+                ))}
+            </ul>
+            <button type="button" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show older'}</button>
+        </section>
+    );
 }
