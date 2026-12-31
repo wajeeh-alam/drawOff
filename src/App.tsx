@@ -1,10 +1,14 @@
+import { useEffect } from "react"
 import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom"
 import Home from "./pages/Home"
 import CreateLobby from "./pages/CreateLobby"
 import JoinLobby from "./pages/JoinLobby"
 import Game from "./pages/Game"
+import { trackSession } from "./utils/siteStats"
 
 export default function App() {
+  useEffect(trackSession, [])
+
   return (
     <BrowserRouter>
       <Routes>
