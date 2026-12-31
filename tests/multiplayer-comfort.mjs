@@ -88,6 +88,27 @@ try {
   assert.equal((await ended).winner, 'right');
   assert.ok(Date.now() - votingFrom < 2_000, 'nobody waits out a finished vote');
 
+  // Two artists who are done do not wait for the clock, and heckles are a fixed set.
+  await delay(20);
+  const again = event(cat.socket, 'round_started');
+  [ann, back, cat].find(player => player.socket.id === cat.snapshot.hostId).socket.emit('start_round', { room });
+  const quick = await again;
+  await delay(Math.max(0, quick.startsAt - Date.now()) + 40);
+  const heard = [];
+  ann.socket.on('reaction', data => heard.push(data));
+  const critic = [ann, back, cat].find(player => player.role === 'judge');
+  critic.socket.emit('react', { room, side: 'left', word: 2 });
+  critic.socket.emit('react', { room, side: 'left', word: '<b>' });
+  [ann, back, cat].find(player => player.role === 'left').socket.emit('react', { room, side: 'left', word: 1 });
+  const early = event(cat.socket, 'round_status', status => status.phase === 'voting');
+  for (const player of [ann, back, cat].filter(player => player.role !== 'judge')) player.socket.emit('artist_done', { room, done: true });
+  await early;
+  assert.ok(Date.now() < quick.endsAt - 300, 'drawing ended early');
+  assert.deepEqual(heard, [{ side: 'left', word: 2 }]);
+  const second = event(cat.socket, 'round_ended');
+  critic.socket.emit('cast_vote', { room, vote: 'left' });
+  await second;
+
   // The host can go straight to the next round, and gone for good still ends it.
   const rematch = event(cat.socket, 'round_started');
   const host = [ann, back, cat].find(player => player.socket.id === cat.snapshot.hostId);

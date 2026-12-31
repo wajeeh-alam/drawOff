@@ -120,12 +120,12 @@ export function mountSplitScene(track: HTMLElement, playOpening: boolean) {
 
         /* the camera: one line, then the face, then the whole drawing */
         const pan = ease(at, .4, .95), near = 1 - ease(opening, 0, 1.35), won = ease(at, 4.05, 4.4);
-        const faceScale = stacked ? Math.min(width / 330, height * .64 / 462) : height / 462;
+        const faceScale = stacked ? Math.min(width / 400, height * .56 / 462) : height / 462;
         const wholeScale = Math.min(width * (stacked ? 1.25 : .9) / 1000, height * (stacked ? .55 : .74) / 750);
         const endScale = stacked ? height * .34 / 700 : Math.min(width * .5 / (leftWins ? 760 : 980), height * .86 / 750);
         let scale = mix(faceScale, wholeScale, pan) * (1 + near * near * 7) * (1 + .06 * won);
         let x = mix(heroX * width, width / 2, pan) + (stacked ? 0 : width * .12 * won);
-        let y = mix(height * (stacked ? .63 : .54), height * (stacked ? .52 : .57), pan) + height * .02 * won;
+        let y = mix(height * (stacked ? .55 : .54), height * (stacked ? .52 : .57), pan) + height * .02 * won;
         const centreX = finish > 0 && !leftWins ? 505 : 500, centreY = mix(mix(236, 375, pan), 300, near);
         scale = mix(scale, endScale, finish);
         x = mix(x, stacked ? width / 2 : width * (leftWins ? .25 : .765), finish);

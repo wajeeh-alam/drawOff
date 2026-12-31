@@ -5,7 +5,7 @@ import { DuelResult } from '../components/duelResult';
 import { GameBar } from '../components/gameBar';
 import { loadDuel, myDuels, nextDuel, reportDrawing, voteDuel } from '../solo/api';
 import type { Duel } from '../solo/words';
-import { play, playVote } from '../utils/sound';
+import { playVote } from '../utils/sound';
 
 type Side = 'left' | 'right';
 
@@ -53,7 +53,7 @@ export function JudgeStream({ first, notice, onLeave }: { first?: Duel; notice?:
         nextDuel(seen.current).then(found => { if (found) seen.current.push(found.id); setDuel(found); setError(''); }).catch((problem: Error) => setError(problem.message));
     }, []);
     useEffect(() => { if (!first) load(); }, [first, load]);
-    if (duel) return <JudgeDuel key={duel.id} duel={duel} notice={notice} onLeave={onLeave} onNext={() => { play('tap'); load(); }} />;
+    if (duel) return <JudgeDuel key={duel.id} duel={duel} notice={notice} onLeave={onLeave} onNext={load} />;
     return <main className="notice-page">{error ? <><h1>That didn’t load.</h1><p className="lede">{error}</p><button className="btn btn-main" onClick={load}>Try again</button></>
         : duel === null ? <><h1>You’ve judged them all.</h1><p className="lede">Now give someone else something to judge.</p><Link className="btn btn-main" to="/solo">Draw today’s word</Link><Link className="text-link" to="/">Home</Link></>
         : <h1>Finding a duel…</h1>}</main>;

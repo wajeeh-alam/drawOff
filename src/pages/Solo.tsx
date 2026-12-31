@@ -9,9 +9,9 @@ import { findOpponent, rememberDuel, saveDuel } from '../solo/api';
 import { paintCanvas, strokesOf, toBase64 } from '../solo/paint';
 import { findWord, SOLO_ROUND_MS, wordOfTheDay, type Duel, type GhostDrawing, type TimedStroke } from '../solo/words';
 import { canvasPoint } from '../utils/canvasUtils';
+import { signature } from '../utils/playerName';
 import { play, playMusic, scratch, stopScratch } from '../utils/sound';
 
-const NAME_KEY = 'drawoff-display-name';
 const COUNTDOWN_MS = 3_500;
 interface RoundProps { slug: string; ghostId?: string | null; notice?: string; onLeave: (event: MouseEvent) => void; onAgain: (slug: string) => void }
 
@@ -26,6 +26,7 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
     const [duel, setDuel] = useState<Duel | null>(null);
     const [error, setError] = useState('');
     const [brush, setBrush] = useState<Brush>({ tool: 'brush', colour: '#1b1840', width: 10 });
+    const [me] = useState(signature);
     const [drawn, setDrawn] = useState(0);
     const mine = useRef<HTMLCanvasElement>(null), theirs = useRef<HTMLCanvasElement>(null);
     const strokes = useRef<TimedStroke[]>([]), undone = useRef<TimedStroke[]>([]), active = useRef<TimedStroke | null>(null);
@@ -41,10 +42,10 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
         if (!ghost) return;
         setError(''); setPhase('sending');
         try {
-            const saved = await saveDuel({ slug: entry.slug, name: localStorage.getItem(NAME_KEY) || 'You', strokes: strokes.current, opponentId: ghost.id, images: { left: toBase64(strokes.current), right: toBase64(strokesOf(ghost, entry.slug)) } });
+            const saved = await saveDuel({ slug: entry.slug, name: me.name, strokes: strokes.current, opponentId: ghost.id, images: { left: toBase64(strokes.current), right: toBase64(strokesOf(ghost, entry.slug)) } });
             rememberDuel(saved.id); setDuel(saved); setPhase('result');
         } catch (problem) { setError(problem instanceof Error ? problem.message : 'Your drawing could not be sent.'); }
-    }, [entry.slug, ghost]);
+    }, [entry.slug, ghost, me.name]);
 
     const finish = useCallback(() => {
         if (sent.current) return;
@@ -98,23 +99,21 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
     const undo = () => { const last = strokes.current.pop(); if (last) { undone.current.push(last); play('undo'); setDrawn(strokes.current.length); } };
     const redo = () => { const last = undone.current.pop(); if (last) { strokes.current.push(last); play('undo'); setDrawn(strokes.current.length); } };
 
-    if (phase === 'result' && duel) return <DuelResult duel={duel} notice={notice} onLeave={onLeave} onAgain={onAgain} />;
-    const name = localStorage.getItem(NAME_KEY) || 'You';
+    if (phase === 'result' && duel) return <DuelResult duel={duel} fresh unsigned={me.made} notice={notice} onLeave={onLeave} onAgain={onAgain} />;
     return (
         <main className={`game solo phase-drawing${phase === 'sending' ? ' is-sending' : ''}`}>
             <GameBar title={entry.word} clock={phase === 'sending' ? null : seconds ?? 60} late={open && (seconds ?? 60) <= 10} onLeave={onLeave} problem={Boolean(error)}
                 note={error || notice || (phase === 'sending' ? 'Pens down. Sending both drawings to the judges…' : ghost ? `${ghost.name} is drawing it too. Beat them.` : 'Finding someone to draw against…')} />
             <section className="split-ground boards">
                 <article className="board board-left is-mine">
-                    <div className="board-heading"><h2>{name}{name !== 'You' && <small>You</small>}</h2></div>
+                    <div className="board-heading"><h2>{me.name}<small>You</small></h2></div>
                     <div className="board-paper"><canvas ref={mine} aria-label="Your canvas" style={{ touchAction: 'none' }} onContextMenu={event => event.preventDefault()} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} /></div>
                     {error ? <div className="board-actions">{drawn > 0 && <button className="btn btn-main" onClick={() => void send()}>Send it again</button>}<button className="btn btn-light" onClick={() => onAgain(entry.slug)}>Draw it again</button></div>
-                        : <DrawingTools brush={brush} onBrush={setBrush} onUndo={undo} onRedo={redo} disabled={!open} />}
+                        : <DrawingTools brush={brush} onBrush={setBrush} onUndo={undo} onRedo={redo} disabled={!open} onDone={() => { if (drawn > 0) finish(); }} />}
                 </article>
                 <article className="board board-right">
                     <div className="board-heading"><h2>{ghost?.name ?? '…'}<small>Recorded</small></h2></div>
                     <div className="board-paper"><canvas ref={theirs} role="img" aria-label={ghost ? `${ghost.name} drawing ${entry.word}` : ''} /></div>
-                    {open && <button className="btn btn-quiet" onClick={finish} disabled={!drawn}>I’m done</button>}
                 </article>
             </section>
             {ghost && phase === 'drawing' && !error && <Countdown word={entry.word} startsAt={startsAt} />}

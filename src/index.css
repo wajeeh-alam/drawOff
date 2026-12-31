@@ -188,6 +188,23 @@ button { cursor: pointer; }
 @keyframes crowned { from { opacity: 0; translate: -50% -90px; rotate: 24deg; } }
 .phase-results .boards, .judging .boards { padding-top: 44px; }
 .result-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 0 var(--edge) 16px; }
+.result-actions { min-height: 68px; transition: opacity .3s; }
+.result-actions.is-waiting { opacity: 0; }
+.result-actions button:disabled { opacity: .7; }
+.sign-form { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.sign-form label { margin-right: 8px; font-weight: 650; }
+.sign-form input { width: 220px; height: 52px; padding: 0 16px; border: 0; background: var(--field); font-weight: 600; }
+.sign-form input::placeholder { color: #66638a; opacity: 1; }
+.sign-form p { flex: 1 0 100%; text-align: center; }
+.board-note { padding-top: 10px; font-size: 16px; font-weight: 600; }
+.board-votes small { margin-left: 6px; font-size: 16px; font-weight: 600; letter-spacing: 0; }
+/* Judges heckle; the words float over the canvas they were aimed at. */
+.reactions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
+.reactions button { min-height: 48px; padding: 0 6px; border: 0; background: var(--ink); color: #fff; font-size: 16px; font-weight: 650; transition: background-color .15s, color .15s, transform .12s; }
+.reactions button:active { transform: scale(.94); }
+@media (hover: hover) { .reactions button:hover { background: #fff; color: var(--ink); } }
+.reaction { position: absolute; z-index: 3; bottom: 12%; padding: 4px 14px; background: #ffc93c; color: var(--ink); font-size: 24px; font-weight: 800; letter-spacing: -.03em; rotate: -4deg; pointer-events: none; animation: heckle 1.8s ease-out both; }
+@keyframes heckle { 0% { opacity: 0; translate: 0 30px; scale: .5; } 14% { opacity: 1; translate: 0 0; scale: 1.12; } 24% { scale: 1; } 75% { opacity: 1; } 100% { opacity: 0; translate: 0 -120px; } }
 .result-actions .text-link { margin-left: 12px; }
 .result-actions span:empty { display: none; }
 .result-actions span { margin-left: 8px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -216,6 +233,8 @@ button { cursor: pointer; }
 .tool-switch { display: flex; background: var(--field); }
 .tool-switch button[aria-pressed=true] { background: var(--ink); color: #fff; }
 .tool-history { display: flex; margin-left: auto; }
+.tools .tool-done { background: var(--ink); color: #fff; }
+@media (hover: hover) { .tools .tool-done:hover:not(:disabled) { background: var(--raspberry); color: #fff; } }
 .tool-history button { padding: 0; }
 @media (hover: hover) { .tools button:hover:not(:disabled, [aria-pressed=true]) { background: var(--lavender); } }
 .tool-size { display: flex; align-items: center; gap: 10px; flex: 1 1 120px; max-width: 240px; }
@@ -263,9 +282,11 @@ button { cursor: pointer; }
     .board.is-mine { order: -1; }
     /* Your own canvas is large, the rival's fits what is left. Judges get both at once. */
     .phase-drawing .board:not(.is-mine) { --paper-width: 62%; }
-    .phase-drawing.as-judge .board { --paper-width: calc((100svh - 260px) / 2 * 4 / 3); }
+    .phase-drawing.as-judge .board { --paper-width: calc((100svh - 350px) / 2 * 4 / 3); }
     .phase-voting .board, .phase-scoring .board, .judging .board { --paper-width: calc((100svh - 400px) / 2 * 4 / 3); }
-    .phase-results .board { --paper-width: calc((100svh - 420px) / 1.75 * 4 / 3); }
+    .phase-results .board { --paper-width: calc((100svh - 330px) / 2 * 4 / 3); }
+    .phase-results .board.is-winner { --paper-width: calc((100svh - 420px) / 1.75 * 4 / 3); }
+    .result-actions.is-waiting { display: none; }
     .board .btn { min-height: 48px; margin-top: 8px; }
     [data-winner=left] .board { background: var(--raspberry); }
     [data-winner=right] .board { background: var(--lavender); }
@@ -291,7 +312,17 @@ button { cursor: pointer; }
     .tool-colours { flex-wrap: wrap; } .tool-colours button, .tool-custom { flex: 0 0 25%; height: 34px; }
     .countdown strong { font-size: 52px; } .countdown b { margin: 0; font-size: 52px; }
 }
-@media (max-width: 560px) { .tool-size { order: 1; flex: 1 0 100%; max-width: none; padding: 0 8px; } }
+@media (max-width: 560px) {
+    .tool-size { order: 1; flex: 1 0 100%; max-width: none; padding: 0 8px; }
+    .tool-colours { flex-wrap: wrap; } .tool-colours button, .tool-custom { flex: 1 0 14%; height: 42px; }
+    .tool-switch button { padding: 0 11px; } .tools { column-gap: 6px; } .tools .tool-done { padding: 0 14px; }
+    .reactions button { min-height: 40px; font-size: 14px; }
+    .sign-form { justify-content: flex-start; } .sign-form label { flex: 1 0 100%; margin: 0; } .sign-form input { flex: 1 1 140px; width: 0; }
+}
+@media (max-width: 370px) {
+    .brand { font-size: 20px; line-height: 32px; } .btn-leave { padding: 0 10px; } .game-side { gap: 4px; } .game-clock { font-size: 34px; margin-right: 4px; }
+    .tool-switch button { padding: 0 7px; } .tools .tool-done { padding: 0 9px; } .tool-history button { min-width: 36px; }
+}
 @media (max-height: 700px) and (min-width: 761px) {
     .split-page-body { padding-block: 88px 24px; }
     .split-page .lede { margin: 12px 0 24px; }

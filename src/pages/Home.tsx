@@ -1,13 +1,13 @@
 import { memo, useEffect, useId, useRef, useState, type FormEvent, type JSX } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Brand } from '../components/brand';
+import { HeroNews } from '../components/heroNews';
 import { Leaderboard } from '../components/leaderboard';
 import { News } from '../components/news';
 import { SoundSwitch } from '../components/soundSwitch';
 import { StatsPanel } from '../components/statsPanel';
 import { TodayDuel } from '../components/todayDuel';
 import { mountSplitScene } from '../home/splitScene';
-import { play as playSound } from '../utils/sound';
 import '../home/home.css';
 
 const NAME_KEY = 'drawoff-display-name';
@@ -21,8 +21,8 @@ const Words = memo(function Words({ side }: { side: 'left' | 'right' }) {
     const Title = copy ? 'div' : 'h1', Line = copy ? 'div' : 'h2';
     return (
         <div className={`split-words split-words-${side}`} aria-hidden={copy || undefined}>
-            <Title className="split-title" data-scene="-1 .5"><span><i>Draw fast. </i></span><span><i>Vote out </i></span><span><i>the trash.</i></span></Title>
-            <Line className="split-line" data-scene=".95 2.15">Both artists got “Bunny.”</Line>
+            <Title className="split-title" data-scene="-1 .62"><span><i>Draw fast. </i></span><span><i>Vote out </i></span><span><i>the trash.</i></span></Title>
+            <Line className="split-line" data-scene=".76 2.15">Both artists got “Bunny.”</Line>
             <div className="split-number" data-scene=".95 2.15"><b data-text="clock">60</b></div>
             <Line className="split-line" data-scene="2.35 3.45" data-text="vote">Fifteen seconds. Press a side.</Line>
             <div className="split-number" data-scene="2.35 4.05"><small>Nova</small><b data-text="left-votes">0</b></div>
@@ -90,7 +90,6 @@ export default function Home(): JSX.Element {
     const play = (displayName: string) => {
         localStorage.setItem(NAME_KEY, displayName);
         sessionStorage.setItem('drawoff-find-match', '1');
-        playSound('start');
         navigate('/game');
     };
     const changeName = (value: string) => {
@@ -108,7 +107,7 @@ export default function Home(): JSX.Element {
                     <Words side="left" /><Words side="right" />
                     <span className="page-brand"><Brand /></span>
                     <nav className="split-ui split-nav" aria-label="Rooms" data-scene="-1 99"><Link to="/create" aria-label="Create a private room"><span className="is-long">Private room</span><span className="is-short">Create</span></Link><Link to="/join" aria-label="Join a room with a code"><span className="is-long">Join a room</span><span className="is-short">Join</span></Link><SoundSwitch /></nav>
-                    <div className="split-ui split-start" data-scene="-1 .5"><p className="split-pitch">You and a rival get the same word. Sixty seconds. Then people vote.</p><PlayForm {...form} startOpen={known} /><Link className="btn btn-main split-solo" to="/solo">On your own? Duel a ghost</Link></div>
+                    <div className="split-ui split-start" data-scene="-1 .62"><HeroNews><p className="split-pitch">You and a rival get the same word. Sixty seconds. Then the votes come in.</p></HeroNews><PlayForm {...form} startOpen={known} /><Link className="btn btn-main split-solo" to="/solo">On your own? Duel a ghost</Link></div>
                     <div className="split-ui split-end" data-scene="5.5 99">
                         <h2>Beat that.</h2>
                         <PlayForm {...form} startOpen />

@@ -38,6 +38,10 @@ html.on-home, html.on-home body { background: #b5164a; }
 .split-start { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; max-width: min(100% - 2 * var(--edge), 820px); }
 .split-start .split-pitch { flex: 1 0 100%; }
 .split-start .split-solo { min-height: 64px; }
+/* Errors sit above the field, clear of the buttons around it. */
+.split-start .split-form [role=alert] { top: auto; bottom: calc(100% + 6px); padding: 8px 14px; background: var(--ink); color: #fff; font-size: 15px; }
+.hero-news { display: grid; gap: 4px; max-width: 30em !important; }
+.hero-news a { color: inherit; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .split-nav .is-short { display: none; }
 .split-start .split-form, .split-start .split-form input, .split-start .split-form button { height: 64px; }
 .split-start .split-form button { min-width: 148px; padding: 0 32px; font-size: 20px; font-weight: 800; letter-spacing: -.02em; }
@@ -114,6 +118,17 @@ html.on-home, html.on-home body { background: #b5164a; }
     .split-pitch { font-size: 17px; margin-bottom: 14px !important; padding: 10px 14px; background: var(--raspberry); }
 }
 @media (max-width: 480px) { .split-nav a { padding: 0 14px; } .split-nav .is-long { display: none; } .split-nav .is-short { display: inline; } .split-form button { padding: 0 18px; } }
+@media (max-width: 370px) {
+    .split-nav a { padding: 0 9px; }
+    .split-start .split-form.is-open input { width: 40vw; padding: 0 12px; }
+    .split-start .split-form.is-open button { min-width: 0; padding: 0 14px; font-size: 17px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+    .split-title { top: auto; bottom: 108px; font-size: min(7.4vw, 15.5vh); }
+    .split-pitch { display: none; }
+    .split-start { bottom: 24px; }
+    .split-start .split-form, .split-start .split-form :is(input, button), .split-start .split-solo { height: 52px; min-height: 0; }
+}
 @media (max-height: 560px) { .split-lead, .split-end > p { display: none; } }
 
 @keyframes split-open-up { from { translate: 0 110%; } }

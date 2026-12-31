@@ -116,6 +116,12 @@ async function askAi(word: string, duelId: string, images: unknown): Promise<Due
     return { left: a.score, right: b.score, leftReason: a.reasoning, rightReason: b.reasoning };
 }
 
+/** "You" means the reader, so it can never be somebody's name. */
+function signedName(value: unknown): string | null {
+    const name = sanitizeDisplayName(value);
+    return name && !/^you$/i.test(name) ? name : null;
+}
+
 const limited = (limit: number, minutes: number) => rateLimit({
     windowMs: minutes * 60_000, limit, standardHeaders: true, legacyHeaders: false,
     handler: (req, res) => {
@@ -144,7 +150,7 @@ duelsRouter.get('/api/duels/opponent', async (req, res) => {
 
 duelsRouter.post('/api/duels', limited(20, 60), async (req, res) => {
     const entry = findWord(req.body?.slug);
-    const name = sanitizeDisplayName(req.body?.name);
+    const name = signedName(req.body?.name);
     const strokes = sanitizeTimedStrokes(req.body?.strokes);
     const opponentId = typeof req.body?.opponentId === 'string' && ID_RE.test(req.body.opponentId) ? req.body.opponentId as string : '';
     const opponent = opponentId ? await loadDrawing(opponentId) : null;
@@ -179,6 +185,45 @@ duelsRouter.get('/api/duels/next', async (req, res) => {
     const people = rows.filter((row) => Number(row.created_at) > 0);
     const pool = people.length ? people : rows;
     return res.json(await loadDuel(String(pool[randomInt(pool.length)]!.id), voter));
+});
+
+/** What happened to this visitor's drawings, including fights their ghost had without them. */
+duelsRouter.get('/api/duels/mine', async (req, res) => {
+    const player = hashPlayerKey(req.get('x-player-key'));
+    if (!player) return res.json({ duels: [], ghost: { fights: 0, wins: 0 } });
+    const [mine, ghost] = await db.batch([
+        {
+            sql: `SELECT d.id, d.slug, d.left_votes, d.right_votes, d.ai, d.right_id, r.name AS rival FROM solo_duels d
+                  JOIN solo_drawings l ON l.id = d.left_id LEFT JOIN solo_drawings r ON r.id = d.right_id
+                  WHERE l.player_key = ? AND l.hidden = 0 ORDER BY d.created_at DESC LIMIT 12`,
+            args: [player],
+        },
+        {
+            sql: `SELECT d.left_votes, d.right_votes, d.ai FROM solo_duels d
+                  JOIN solo_drawings r ON r.id = d.right_id JOIN solo_drawings l ON l.id = d.left_id
+                  WHERE r.player_key = ? AND COALESCE(l.player_key, '') != ? AND l.hidden = 0`,
+            args: [player, player],
+        },
+    ], 'read');
+    const won = (ghost?.rows ?? []).filter((row) => {
+        const ai = row.ai ? JSON.parse(String(row.ai)) as NonNullable<Duel['ai']> : null;
+        const lead = Number(row.right_votes) - Number(row.left_votes) + (ai ? Math.sign(ai.right - ai.left) : 0);
+        return lead === 0 ? Boolean(ai && ai.right > ai.left) : lead > 0;
+    }).length;
+    return res.json({
+        duels: (mine?.rows ?? []).flatMap((row) => {
+            const entry = findWord(row.slug), rivalId = String(row.right_id);
+            return entry ? [{ id: String(row.id), word: entry.word, rival: isHouse(rivalId) ? HOUSE[rivalId] : String(row.rival ?? 'Someone'), leftVotes: Number(row.left_votes), rightVotes: Number(row.right_votes) }] : [];
+        }),
+        ghost: { fights: ghost?.rows.length ?? 0, wins: won },
+    });
+});
+
+duelsRouter.post('/api/duels/:id/sign', async (req, res) => {
+    const id = String(req.params.id), name = signedName(req.body?.name), player = hashPlayerKey(req.get('x-player-key'));
+    if (!ID_RE.test(id) || !player || !name) return res.status(400).json({ ok: false, error: 'Use a name with 2 to 24 characters.' });
+    await db.execute({ sql: `UPDATE solo_drawings SET name = ? WHERE player_key = ? AND id = (SELECT left_id FROM solo_duels WHERE id = ?)`, args: [name, player, id] });
+    return res.status(204).end();
 });
 
 duelsRouter.get('/api/duels/:id', async (req, res) => {

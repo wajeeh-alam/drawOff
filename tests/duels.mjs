@@ -47,6 +47,18 @@ try {
   assert.equal((await call(`/${made.data.id}`, 'b')).data.vote, 'left');
   assert.notEqual((await call('/next', 'b')).data.id, made.data.id, 'a judged duel does not come back');
 
+  // Signing renames your own drawing only, and nobody is called "You".
+  assert.equal((await call(`/${made.data.id}/sign`, 'a', { name: 'You' })).status, 400);
+  await call(`/${made.data.id}/sign`, 'b', { name: 'Thief' });
+  assert.equal((await call(`/${made.data.id}`, 'c')).data.left.name, 'Ann');
+  await call(`/${made.data.id}/sign`, 'a', { name: 'Annie' });
+  assert.equal((await call(`/${made.data.id}`, 'c')).data.left.name, 'Annie');
+
+  // A ghost keeps a record of the fights its artist missed.
+  const revenge = (await call('', 'e', { slug: 'rocket', name: 'Eve', strokes, opponentId: made.data.left.id })).data;
+  await call(`/${revenge.id}/vote`, 'f', { side: 'right' });
+  assert.deepEqual((await call('/mine', 'a')).data, { duels: [{ id: made.data.id, word: 'Rocket', rival: made.data.right.name, leftVotes: 1, rightVotes: 1 }], ghost: { fights: 1, wins: 1 } });
+
   // Two reports remove a drawing everywhere.
   await call(`/${made.data.id}/report`, 'b', { side: 'left' });
   await call(`/${made.data.id}/report`, 'b', { side: 'left' });

@@ -46,6 +46,8 @@ function unlock() {
 }
 if (typeof window !== 'undefined') {
     for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, unlock, { passive: true, capture: true });
+    // Every button and link answers, so no screen has to remember to.
+    document.addEventListener('click', event => { if ((event.target as Element | null)?.closest?.('a[href], button:not(:disabled)')) play('tap'); }, { capture: true });
     document.addEventListener('visibilitychange', () => {
         if (!context) return;
         if (document.hidden) void context.suspend(); else void context.resume();
@@ -78,7 +80,7 @@ function hiss({ at = 0, length = .1, level = .3, frequency = 2400, q = .8, to, p
 }
 
 const EFFECTS: Record<Effect, () => void> = {
-    tap: () => { tone(520, { length: .06, level: .16 }); hiss({ length: .025, level: .12, frequency: 3200 }); },
+    tap: () => { tone(520, { length: .07, level: .2 }); hiss({ length: .03, level: .16, frequency: 3200 }); },
     copy: () => { tone(660, { length: .09, level: .18 }); tone(990, { at: .07, length: .14, level: .18 }); },
     join: () => { tone(392, { length: .1, level: .22 }); tone(587, { at: .08, length: .18, level: .22 }); },
     leave: () => { tone(440, { length: .1, level: .16 }); tone(294, { at: .08, length: .2, level: .16 }); },
