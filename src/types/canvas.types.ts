@@ -12,3 +12,6 @@ export interface CanvasState {
   historyIndex: number;
   currentTool: 'brush' | 'eraser';
 };
+
+/** What the toolbox is set to. */
+export interface Brush { tool: Tool; colour: string; width: number }

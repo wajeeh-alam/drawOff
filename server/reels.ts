@@ -65,13 +65,14 @@ const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
 export class RoundRecorder {
-    readonly startedAt = Date.now();
     readonly events: CaptureEvent[] = [];
     readonly votes: CaptureVote[] = [];
     private voters = new Map<string, number>();
 
+    constructor(readonly startedAt = Date.now()) {}
+
     private now() {
-        return Date.now() - this.startedAt;
+        return Math.max(0, Date.now() - this.startedAt);
     }
 
     draw(side: Side, stroke: Stroke) {

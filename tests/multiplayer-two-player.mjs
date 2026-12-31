@@ -64,6 +64,7 @@ async function join(name, letter, room) {
   socket.on('room_snapshot', data => { player.snapshot = data; });
   socket.on('round_status', data => player.phases.push(data.phase));
   socket.on('request_drawings', () => { if (player.answer) socket.emit('submit_drawing', { room: player.room, side: player.role, imageBase64: png(player.answer) }); });
+  socket.on('round_started', () => { if (player.role === 'left' || player.role === 'right') socket.emit('draw', { room: player.room, side: player.role, drawStroke: { type: 'brush', colour: '#000000', width: 6, points: [{ x: 10, y: 10 }, { x: 90, y: 90 }] } }); });
   const assigned = event(socket, 'room_assigned');
   socket.connect();
   await event(socket, 'connect');

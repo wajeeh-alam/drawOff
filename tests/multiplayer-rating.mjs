@@ -35,6 +35,7 @@ async function join(displayName, playerKey, room) {
   const player = { socket, displayName };
   socket.on('room_assigned', data => { player.role = data.role; player.room = data.roomId; player.id = data.playerId; });
   socket.on('room_snapshot', data => { player.snapshot = data; });
+  socket.on('round_started', () => { if (!player.blank && (player.role === 'left' || player.role === 'right')) socket.emit('draw', { room: player.room, side: player.role, drawStroke: { type: 'brush', colour: '#000000', width: 6, points: [{ x: 10, y: 10 }, { x: 90, y: 90 }] } }); });
   const assigned = event(socket, 'room_assigned');
   socket.connect();
   await event(socket, 'connect');
@@ -89,6 +90,14 @@ try {
   // An unjudged round changes nothing.
   const unjudged = await expectNoRating(host.socket, () => play(players, host, null));
   assert.equal(unjudged.result.rated, false);
+  await delay(250);
+
+  // Neither does a round in which an artist left the canvas blank.
+  for (const player of players) player.blank = true;
+  const blank = await expectNoRating(host.socket, () => play(players, host, 'left'));
+  assert.equal(blank.result.rated, false);
+  assert.equal(blank.result.winner, 'left', 'a blank round still has a winner');
+  for (const player of players) player.blank = false;
   await delay(250);
 
   for (let round = 0; round < 6; round++) {

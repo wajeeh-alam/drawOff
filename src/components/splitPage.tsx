@@ -1,7 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { nova, novaGround, paintDrawing, pip } from '../home/bunnies';
+import { nova, novaGround, pip } from '../home/bunnies';
+import { paintDrawing } from '../home/strokes';
 import { Brand } from './brand';
+import { SoundSwitch } from './soundSwitch';
 
 const DRAWINGS = {
     left: { strokes: nova, span: 780, centre: 500 },
@@ -48,6 +50,7 @@ export function SplitPage({ artist, children }: { artist: 'left' | 'right'; chil
     return (
         <main className={`split-page is-${artist}`}>
             <Link className="page-brand" to="/" aria-label="drawOff home"><Brand /></Link>
+            <div className="corner"><SoundSwitch /></div>
             <div className="split-page-art"><canvas ref={canvas} aria-hidden="true" /></div>
             <section className="split-page-body">{children}</section>
         </main>

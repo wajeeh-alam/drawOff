@@ -1,0 +1,59 @@
+import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+
+const port = 24000 + (process.pid % 1000);
+const server = spawn(process.execPath, ['--loader', 'ts-node/esm', 'index.ts'], {
+  cwd: new URL('../server/', import.meta.url),
+  env: { ...process.env, PORT: String(port), NODE_ENV: 'test', TURSO_DATABASE_URL: 'file::memory:', TURSO_AUTH_TOKEN: '', GEMINI_API_KEY: '' },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let logs = '';
+server.stderr.on('data', chunk => { logs += chunk; });
+await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error(logs)), 10_000); server.stdout.on('data', chunk => { if (String(chunk).includes('Server running')) { clearTimeout(timer); resolve(); } }); });
+
+const call = async (path, player, body) => {
+  const response = await fetch(`http://localhost:${port}/api/duels${path}`, { method: body ? 'POST' : 'GET', headers: { 'x-player-key': player.repeat(48), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
+  return { status: response.status, data: response.status === 204 ? null : await response.json() };
+};
+const strokes = [{ type: 'brush', colour: '#1b1840', width: 10, from: 500, to: 1500, points: [[10, 10], [200, 220], [400, 100]] }];
+
+try {
+  // There is always an opponent, even on an empty database.
+  const house = (await call('/opponent?word=rocket', 'a')).data;
+  assert.equal(house.house, true);
+  assert.equal(house.strokes, null);
+
+  // A finished round becomes a duel, and its artist becomes someone's ghost.
+  const made = await call('', 'a', { slug: 'rocket', name: 'Ann', strokes, opponentId: house.id });
+  assert.equal(made.status, 201);
+  assert.equal(made.data.left.name, 'Ann');
+  assert.deepEqual(made.data.left.strokes, strokes);
+  assert.equal(made.data.ai, null, 'no AI key, no verdict');
+  assert.doesNotMatch(JSON.stringify(made.data), /player_key|a{48}|[a-f0-9]{64}/, 'keys stay private');
+  assert.equal((await call(`/opponent?word=rocket&ghost=${made.data.left.id}`, 'b')).data.name, 'Ann');
+
+  // Bad drawings are refused.
+  for (const bad of [[], [{ ...strokes[0], points: [[9999, 0]] }], [{ ...strokes[0], from: 5, to: 1 }], [{ ...strokes[0], colour: 'url(x)"<' }], 'nope']) {
+    assert.equal((await call('', 'a', { slug: 'rocket', name: 'Ann', strokes: bad, opponentId: 'pip' })).status, 400);
+  }
+  assert.equal((await call('', 'a', { slug: 'nonsense', name: 'Ann', strokes, opponentId: 'pip' })).status, 400);
+
+  // One vote each. People's duels come before house duels, and never your own.
+  assert.equal((await call('/next', 'b')).data.id, made.data.id);
+  assert.notEqual((await call('/next', 'a')).data.id, made.data.id);
+  assert.deepEqual((await call(`/${made.data.id}/vote`, 'b', { side: 'left' })).data, { leftVotes: 1, rightVotes: 0 });
+  assert.deepEqual((await call(`/${made.data.id}/vote`, 'b', { side: 'right' })).data, { leftVotes: 1, rightVotes: 0 });
+  assert.deepEqual((await call(`/${made.data.id}/vote`, 'c', { side: 'right' })).data, { leftVotes: 1, rightVotes: 1 });
+  assert.equal((await call(`/${made.data.id}`, 'b')).data.vote, 'left');
+  assert.notEqual((await call('/next', 'b')).data.id, made.data.id, 'a judged duel does not come back');
+
+  // Two reports remove a drawing everywhere.
+  await call(`/${made.data.id}/report`, 'b', { side: 'left' });
+  await call(`/${made.data.id}/report`, 'b', { side: 'left' });
+  assert.equal((await call(`/${made.data.id}`, 'c')).status, 200, 'one person cannot remove a drawing');
+  await call(`/${made.data.id}/report`, 'c', { side: 'left' });
+  assert.equal((await call(`/${made.data.id}`, 'c')).status, 404);
+  assert.equal((await call(`/opponent?word=rocket&ghost=${made.data.left.id}`, 'd')).data.house, true);
+
+  console.log('PASS: ghost opponents, saved duels, validation, one vote each, reports, private keys');
+} finally { server.kill('SIGTERM'); }

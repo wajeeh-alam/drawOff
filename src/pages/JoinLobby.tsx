@@ -4,7 +4,7 @@ import { SplitPage } from '../components/splitPage';
 import { isValidRoomCode, normaliseRoomId } from '../utils/roomCode';
 
 const NAME_KEY = 'drawoff-display-name';
-function cleanCode(value: string) { return value.replace(/\s+/g, ' '); }
+const cleanCode = (value: string) => { const code = value.replace(/\s+/g, ' '); return code.replace(/\s/g, '').length <= 8 ? code.toUpperCase() : code; };
 
 export default function JoinLobby(): JSX.Element {
     const navigate = useNavigate();
@@ -32,7 +32,7 @@ export default function JoinLobby(): JSX.Element {
             <p className="lede">Type the code your host sent you.</p>
             <form className="stack" onSubmit={joinRoom} noValidate>
                 <label htmlFor={codeId}>Room code</label>
-                <input id={codeId} className="room-code-input" value={roomCode} autoFocus autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="ABCD 1234" onChange={e => { setRoomCode(cleanCode(e.target.value)); setError(''); }} aria-describedby={error ? 'join-error' : undefined} />
+                <input id={codeId} className="room-code-input" value={roomCode} autoFocus autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="ABC 234" onChange={e => { setRoomCode(cleanCode(e.target.value)); setError(''); }} aria-describedby={error ? 'join-error' : undefined} />
                 <label htmlFor={nameId}>Your display name</label>
                 <input id={nameId} value={displayName} maxLength={24} autoComplete="nickname" placeholder="e.g. Nova" onChange={e => { setDisplayName(e.target.value); setError(''); }} />
                 {error && <p id="join-error" className="form-error" role="alert">{error}</p>}

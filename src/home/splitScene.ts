@@ -1,4 +1,6 @@
-import { nova, novaFace, novaGround, novaSun, paintDrawing, pip, pipFace } from './bunnies';
+import { playVote } from '../utils/sound';
+import { nova, novaFace, novaGround, novaSun, pip, pipFace } from './bunnies';
+import { paintDrawing } from './strokes';
 
 /**
  * The home page's stage. Two artists drew the same bunny; one edge decides
@@ -56,6 +58,8 @@ export function mountSplitScene(track: HTMLElement, playOpening: boolean) {
         if (inHero()) {
             pull = clamp(pull + direction * .13, -.3, .3); speed += direction * .9;
         } else if (inVote()) { choice = side; speed += direction * 1.2; }
+        else return;
+        playVote(side);
         dirty = true;
     };
     let pressed: PointerEvent | null = null;
