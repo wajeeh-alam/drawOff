@@ -40,6 +40,18 @@ There are no accounts. Each browser keeps a random key in local storage and the 
 
 `/duel.html` is the scroll page that explains a round. It is plain HTML in `public/`, outside the React app.
 
+## Channels
+
+`/channels.html` shows, for each channel, how many people visited, played a round, and came back. Set `ADMIN_KEY` (16 characters or more) on the server and enter it on that page.
+
+- Tag every link you post: `https://drawoff.up.railway.app/?ref=tiktok&c=clip-12`. `ref` is the channel and `c` is an optional campaign, such as one clip. `utm_source` and `utm_campaign` work too. The page has a link maker.
+- Untagged visits fall back to `invite` for a shared room link, then the referring site, then `direct`. Apps often hide the referrer, so untagged posts mostly land in `direct`.
+- A visitor keeps the first channel that brought them. `unknown` means the visit request was blocked but the person played.
+- A visitor is one browser. Someone who opens a link inside an app and later returns in Safari counts as two people, so return numbers are a minimum.
+- The server stores the hashed player key, channel, campaign, and times. It stores no IP addresses or full referrer URLs.
+
+`plays` keeps the round id and role of everyone who drew or voted. For rated rounds the id equals `rated_matches.match_id`.
+
 ## Deployment
 
 The live game is https://drawoff.up.railway.app. Railway deploys every push to `main`; the build command, start command, health check, and variables are set on the Railway service, not in this repository. A deploy restarts the server and ends games in progress. `vercel.json` redirects the old Vercel address there, because Vercel only served the frontend.
@@ -58,7 +70,7 @@ npm run build:all
 npm --prefix server start
 ```
 
-Use Node.js 24 or newer. Configure `GEMINI_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `CORS_ORIGIN` on the host. Optional variables are `SCORING_MODEL`, `DEBUG_SCORING`, `PORT`, and the round-duration overrides documented in `server/.env.example`.
+Use Node.js 24 or newer. Configure `GEMINI_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `CORS_ORIGIN` on the host. Set `ADMIN_KEY` to open the channel report. Optional variables are `SCORING_MODEL`, `DEBUG_SCORING`, `PORT`, and the round-duration overrides documented in `server/.env.example`.
 
 Run exactly one always-on server instance for now. Room, reconnect, and round state is held in memory; multiple instances need shared room storage plus a Socket.IO adapter, and sleeping instances drop active games.
 

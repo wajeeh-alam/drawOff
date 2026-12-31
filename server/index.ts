@@ -10,6 +10,7 @@ import rateLimit from 'express-rate-limit';
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Stroke } from '../src/types/canvas.types.js';
 import { db, initDb } from './db.js';
+import { adminEnabled, getChannels, isAdmin, recordRound, recordVisit } from './channels.js';
 import { logSecurityEvent } from './logger.js';
 import { pickRoom, START_RATING, type Outcome } from './elo.js';
 import { getLeaderboard, getRating, hashPlayerKey, recordMatch, type RatedArtist, type RatingChange } from './rating.js';
@@ -576,6 +577,12 @@ function finishRound(roomId: string, room: RoomState) {
     };
     room.roundEndsAt = displayUntil;
     io.to(roomId).emit('round_ended', room.result);
+    // Idle artists and judges who never voted did not play.
+    recordRound(room.ratedRound?.matchId ?? randomUUID(), [...room.members].flatMap(([socketId, member]) => {
+        const played = member.role === 'judge' ? room.votes.has(socketId)
+            : (member.role === 'left' ? room.historyLeft : room.historyRight).length > 0;
+        return played && member.ratingKey ? [{ visitor: member.ratingKey, role: member.role }] : [];
+    }));
     if (room.result.rated) settleRating(roomId, room, winner);
     room.ratedRound = null;
     // Keep standings canonical during the reveal without mutating roles.
@@ -1364,6 +1371,21 @@ router.get("/api/stats", async (req, res) => {
 
 router.get('/api/leaderboard', async (_req, res) => {
     res.json({ players: await getLeaderboard() });
+});
+
+router.post('/api/visit', async (req, res) => {
+    const visitor = hashPlayerKey(req.body?.playerKey);
+    if (!visitor) return res.status(400).json({ ok: false, error: 'missing or invalid playerKey' });
+    await recordVisit(visitor, req.body);
+    return res.status(204).end();
+});
+
+router.get('/api/channels', async (req, res) => {
+    if (!adminEnabled()) return res.status(503).json({ ok: false, error: 'ADMIN_KEY is not set' });
+    if (!isAdmin(req.headers.authorization)) return res.status(401).json({ ok: false, error: 'unauthorized' });
+    const days = Number(req.query.days);
+    res.set('Cache-Control', 'no-store');
+    return res.json(await getChannels(Number.isFinite(days) ? days : 0));
 });
 
 app.use(router);
