@@ -25,6 +25,9 @@ const MAX_POINTS = 15_000;
 const REPORTS_TO_HIDE = 2;
 /** How far back an opponent is picked from. */
 const OPPONENT_POOL = 40;
+/** A quick scribble is a poor welcome: ghosts need some ink, and an AI score if they have one. */
+const GHOST_INK = 80;
+const GHOST_SCORE = 30;
 const KEEP_DUELS = 2_000;
 const AI_DAILY_LIMIT = (() => { const raw = Number(process.env.SOLO_AI_DAILY_LIMIT); return Number.isInteger(raw) && raw >= 0 ? raw : 500; })();
 const ID_RE = /^[a-z0-9-]{1,64}$/;
@@ -33,7 +36,8 @@ export async function initDuelsDb() {
     await db.execute(`
         CREATE TABLE IF NOT EXISTS solo_drawings (
             id TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, player_key TEXT,
-            strokes TEXT NOT NULL, created_at INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0
+            strokes TEXT NOT NULL, created_at INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0,
+            ink INTEGER NOT NULL DEFAULT 0, score INTEGER
         )
     `);
     await db.execute(`CREATE INDEX IF NOT EXISTS solo_drawings_by_word ON solo_drawings (slug, hidden, created_at DESC)`);
@@ -141,8 +145,9 @@ duelsRouter.get('/api/duels/opponent', async (req, res) => {
     const wanted = typeof req.query.ghost === 'string' && ID_RE.test(req.query.ghost) ? await loadDrawing(req.query.ghost) : null;
     if (wanted) return res.json(wanted);
     const { rows } = await db.execute({
-        sql: `SELECT id FROM solo_drawings WHERE slug = ? AND hidden = 0 AND (player_key IS NULL OR player_key != ?) ORDER BY created_at DESC LIMIT ?`,
-        args: [entry.slug, player ?? '', OPPONENT_POOL],
+        sql: `SELECT id FROM solo_drawings WHERE slug = ? AND hidden = 0 AND (player_key IS NULL OR player_key != ?)
+                AND ink >= ? AND COALESCE(score, 100) >= ? ORDER BY created_at DESC LIMIT ?`,
+        args: [entry.slug, player ?? '', GHOST_INK, GHOST_SCORE, OPPONENT_POOL],
     });
     const pick = rows.length > 0 && randomInt(4) > 0 ? String(rows[randomInt(rows.length)]!.id) : randomInt(2) ? 'nova' : 'pip';
     return res.json(await loadDrawing(pick) ?? await loadDrawing('pip'));
@@ -158,7 +163,7 @@ duelsRouter.post('/api/duels', limited(20, 60), async (req, res) => {
     const [id, drawingId, now] = [randomUUID(), randomUUID(), Date.now()];
     const ai = await askAi(entry.word, id, req.body?.images);
     await db.batch([
-        { sql: `INSERT INTO solo_drawings (id, slug, name, player_key, strokes, created_at) VALUES (?, ?, ?, ?, ?, ?)`, args: [drawingId, entry.slug, name, hashPlayerKey(req.get('x-player-key')), JSON.stringify(strokes), now] },
+        { sql: `INSERT INTO solo_drawings (id, slug, name, player_key, strokes, created_at, ink, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, args: [drawingId, entry.slug, name, hashPlayerKey(req.get('x-player-key')), JSON.stringify(strokes), now, strokes.reduce((sum, stroke) => sum + stroke.points.length, 0), ai?.left ?? null] },
         { sql: `INSERT INTO solo_duels (id, slug, left_id, right_id, ai, created_at) VALUES (?, ?, ?, ?, ?, ?)`, args: [id, entry.slug, drawingId, opponent.id, ai ? JSON.stringify(ai) : null, now] },
         { sql: `DELETE FROM solo_duels WHERE created_at > 0 AND id NOT IN (SELECT id FROM solo_duels ORDER BY created_at DESC LIMIT ?)`, args: [KEEP_DUELS] },
         { sql: `DELETE FROM solo_drawings WHERE id NOT IN (SELECT left_id FROM solo_duels UNION SELECT right_id FROM solo_duels)`, args: [] },
@@ -190,7 +195,7 @@ duelsRouter.get('/api/duels/next', async (req, res) => {
 /** What happened to this visitor's drawings, including fights their ghost had without them. */
 duelsRouter.get('/api/duels/mine', async (req, res) => {
     const player = hashPlayerKey(req.get('x-player-key'));
-    if (!player) return res.json({ duels: [], ghost: { fights: 0, wins: 0, losses: 0 } });
+    if (!player) return res.json({ duels: [], ghost: { fights: 0, wins: 0, losses: 0, latest: null } });
     const [mine, ghost] = await db.batch([
         {
             sql: `SELECT d.id, d.slug, d.left_votes, d.right_votes, d.ai, d.right_id, r.name AS rival FROM solo_duels d
@@ -199,9 +204,9 @@ duelsRouter.get('/api/duels/mine', async (req, res) => {
             args: [player],
         },
         {
-            sql: `SELECT d.left_votes, d.right_votes, d.ai FROM solo_duels d
+            sql: `SELECT d.id, d.left_votes, d.right_votes, d.ai, l.name AS rival FROM solo_duels d
                   JOIN solo_drawings r ON r.id = d.right_id JOIN solo_drawings l ON l.id = d.left_id
-                  WHERE r.player_key = ? AND COALESCE(l.player_key, '') != ? AND l.hidden = 0`,
+                  WHERE r.player_key = ? AND COALESCE(l.player_key, '') != ? AND l.hidden = 0 ORDER BY d.created_at DESC`,
             args: [player, player],
         },
     ], 'read');
@@ -215,7 +220,7 @@ duelsRouter.get('/api/duels/mine', async (req, res) => {
             const entry = findWord(row.slug), rivalId = String(row.right_id);
             return entry ? [{ id: String(row.id), word: entry.word, rival: isHouse(rivalId) ? HOUSE[rivalId] : String(row.rival ?? 'Someone'), leftVotes: Number(row.left_votes), rightVotes: Number(row.right_votes) }] : [];
         }),
-        ghost: { fights: leads.length, wins: leads.filter((lead) => lead > 0).length, losses: leads.filter((lead) => lead < 0).length },
+        ghost: { fights: leads.length, wins: leads.filter((lead) => lead > 0).length, losses: leads.filter((lead) => lead < 0).length, latest: ghost?.rows[0] ? { id: String(ghost.rows[0].id), rival: String(ghost.rows[0].rival) } : null },
     });
 });
 

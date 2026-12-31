@@ -17,7 +17,7 @@ export const nextDuel = (skip: string[]) => call<Duel | null>(`/next?skip=${skip
 export const voteDuel = (id: string, side: 'left' | 'right') => call<{ leftVotes: number; rightVotes: number }>(`/${id}/vote`, { side });
 export const signDuel = (id: string, name: string) => call<void>(`/${id}/sign`, { name });
 export interface MyDuel { id: string; word: string; rival: string; leftVotes: number; rightVotes: number }
-export interface MyRecord { duels: MyDuel[]; ghost: { fights: number; wins: number; losses: number } }
+export interface MyRecord { duels: MyDuel[]; ghost: { fights: number; wins: number; losses: number; latest: { id: string; rival: string } | null } }
 export const loadMine = () => call<MyRecord>('/mine');
 export const reportDrawing = (id: string, side: 'left' | 'right') => call<void>(`/${id}/report`, { side });
 

@@ -31,13 +31,13 @@ type Phase = 'lobby' | 'drawing' | 'voting' | 'scoring' | 'results';
 type ScoreEntry = { playerId: string; displayName: string; score: number };
 type RatingChange = { playerId: string; displayName: string; before: number; rating: number; delta: number };
 type ResultArtist = { playerId: string; displayName: string };
-type Result = { winner: Side | 'tie'; leftVotes: number; rightVotes: number; displayUntil?: number; roundNumber?: number; leftArtist?: ResultArtist | null; rightArtist?: ResultArtist | null; scores?: ScoreEntry[]; leftScore?: number; rightScore?: number; leftReasoning?: string | null; rightReasoning?: string | null; aiError?: string | null; rated?: boolean; judged?: boolean; leftBy?: string; ratings?: RatingChange[] };
+type Result = { winner: Side | 'tie'; leftVotes: number; rightVotes: number; displayUntil?: number; roundNumber?: number; leftArtist?: ResultArtist | null; rightArtist?: ResultArtist | null; scores?: ScoreEntry[]; leftScore?: number; rightScore?: number; leftReasoning?: string | null; rightReasoning?: string | null; aiError?: string | null; rated?: boolean; judged?: boolean; leftBy?: string; blank?: boolean; ratings?: RatingChange[] };
 type Status = { phase: Phase; startsAt?: number; endsAt: number | null; prompt: string | null; result: Result | null; vote?: Side | null; roundNumber?: number; scores?: ScoreEntry[] };
 type History = { history: Stroke[]; index: number };
 type Preview = { stroke: Stroke; strokeId: string | null };
 type VoteStatus = { votesCast: number; eligibleVoters: number; connectedVotes?: number; leftVotes?: number; rightVotes?: number };
 type Participant = { id: string; playerId?: string; displayName: string; role: Role; score?: number; rating?: number | null; connected: boolean; isHost: boolean; warmingUp?: boolean };
-type LobbySnapshot = { roomId: string; capacity: number; aiJudge?: boolean; memberCount: number; connectedCount: number; hostId?: string; roundNumber?: number; scores?: ScoreEntry[]; participants: Participant[]; autoStartAt?: number | null; streak?: { playerId: string; count: number } | null; done?: string[] };
+type LobbySnapshot = { roomId: string; capacity: number; aiJudge?: boolean; memberCount: number; connectedCount: number; hostId?: string; roundNumber?: number; scores?: ScoreEntry[]; participants: Participant[]; autoStartAt?: number | null; streak?: { playerId: string; count: number } | null; done?: string[]; onward?: string[] };
 const empty = (): History => ({ history: [], index: -1 });
 const NAME_KEY = 'drawoff-display-name';
 const PREVIEW_MS = 45;
@@ -103,6 +103,7 @@ export default function Game() {
   const [streak, setStreak] = useState<{ playerId: string; count: number } | null>(null);
   const [news, setNews] = useState('');
   const [done, setDone] = useState<string[]>([]);
+  const [onward, setOnward] = useState<string[]>([]);
   const [hint, setHint] = useState('');
   const [host, setHost] = useState('');
   const [reactions, setReactions] = useState<Array<{ key: number; side: Side; word: number }>>([]);
@@ -150,7 +151,7 @@ export default function Game() {
     if (!sessionId) { sessionId = Array.from(crypto.getRandomValues(new Uint8Array(24)), byte => byte.toString(16).padStart(2, '0')).join(''); sessionStorage.setItem('drawoff-session', sessionId); }
     const client = io({ auth: { sessionId, displayName, playerKey: getPlayerKey() } }); socket.current = client;
     const snapshot = (data: LobbySnapshot) => {
-      setParticipants(data.participants ?? []); setCapacity(data.capacity ?? 5); setAiJudge(data.aiJudge === true); setAutoStartAt(data.autoStartAt ?? null); setStreak(data.streak ?? null); setDone(data.done ?? []);
+      setParticipants(data.participants ?? []); setCapacity(data.capacity ?? 5); setAiJudge(data.aiJudge === true); setAutoStartAt(data.autoStartAt ?? null); setStreak(data.streak ?? null); setDone(data.done ?? []); setOnward(data.onward ?? []);
       if (typeof data.roundNumber === 'number') setRoundNumber(data.roundNumber);
       const mine = (data.participants ?? []).find(p => p.id === client.id) ?? (playerId ? (data.participants ?? []).find(p => p.playerId === playerId) : undefined);
       if (mine) { roleRef.current = mine.role; setRole(mine.role); setIsHost(mine.isHost); setPlayerId(mine.playerId ?? playerId); setPlayerScore(mine.score ?? 0); }
@@ -377,7 +378,7 @@ export default function Game() {
   </SplitPage>;
 
   const waitingText = !left?.connected || !right?.connected ? 'Waiting for another artist to join.' : !hasJudge ? aiJudge ? 'Two is enough. The AI will judge, or invite friends to vote.' : 'Artists are ready. Invite a judge to vote!' : 'Everyone’s ready.';
-  const notice = error || (!connected ? 'Trying to reconnect. Your seat is saved briefly.' : status.phase === 'lobby' ? (forfeitWinner ? `${forfeit?.find(change => change.delta < 0)?.displayName ?? 'An artist'} left while the votes were coming in, so ${forfeitWinner.displayName} wins the round: +${forfeitWinner.delta} rating. ` : '') + waitingText : status.phase === 'drawing' ? role === 'judge' ? 'Watch the live strokes take shape. Voting opens when time is up.' : 'Draw the prompt! Your opponent can see your strokes live.' : status.phase === 'voting' ? role === 'judge' ? 'Pick the drawing that deserves the crown.' : 'Pens down. The judges are voting on your drawings.' : status.phase === 'scoring' ? hasJudge ? 'Votes are locked. The AI judge is reviewing both drawings…' : 'Pens down. The AI judge is reviewing both drawings…' : status.result?.judged === false ? 'Nobody voted and the AI judge couldn’t compare the drawings, so this round doesn’t count.' : !hasJudge && status.result?.leftScore !== undefined ? `AI judge: ${status.result.leftScore}–${status.result.rightScore ?? 0}` : `${status.result?.leftVotes ?? 0}–${status.result?.rightVotes ?? 0} votes`);
+  const notice = error || (!connected ? 'Trying to reconnect. Your seat is saved briefly.' : status.phase === 'lobby' ? (forfeitWinner ? `${forfeit?.find(change => change.delta < 0)?.displayName ?? 'An artist'} left while the votes were coming in, so ${forfeitWinner.displayName} wins the round: +${forfeitWinner.delta} rating. ` : '') + waitingText : status.phase === 'drawing' ? role === 'judge' ? 'Watch the live strokes take shape. Voting opens when time is up.' : 'Draw the prompt! Your opponent can see your strokes live.' : status.phase === 'voting' ? role === 'judge' ? 'Press the drawing that deserves the crown.' : 'Pens down. The judges are voting on your drawings.' : status.phase === 'scoring' ? hasJudge ? 'Votes are locked. The AI judge is reviewing both drawings…' : 'Pens down. The AI judge is reviewing both drawings…' : status.result?.judged === false ? 'Nobody voted and the AI judge couldn’t compare the drawings, so this round doesn’t count.' : !hasJudge && status.result?.leftScore !== undefined ? `AI judge: ${status.result.leftScore}–${status.result.rightScore ?? 0}` : `${status.result?.leftVotes ?? 0}–${status.result?.rightVotes ?? 0} votes`);
   const aiScores = status.result?.leftReasoning && status.result.rightReasoning ? { left: status.result.leftScore ?? 0, right: status.result.rightScore ?? 0 } : null;
   const people = { left: voteStatus.leftVotes ?? 0, right: voteStatus.rightVotes ?? 0 };
   const verdict = status.result?.leftBy ? 'Nobody’s rating changes when an artist walks out.' : status.phase !== 'results' || status.result?.judged === false || decide({ people, ai: aiScores }) !== (status.result?.winner === 'tie' ? null : status.result?.winner) ? notice
@@ -404,13 +405,13 @@ export default function Game() {
       : <SoloRound key={`${meanwhile.slug}-${meanwhile.round}`} slug={meanwhile.slug} onLeave={back} onAgain={slug => setMeanwhile({ kind: 'solo', slug, round: meanwhile.round + 1 })} />}{bar}</>;
   }
 
-  if (status.phase === 'lobby') return <main className="lobby">
+  if (status.phase === 'lobby') return <main className="lobby" key="lobby">
     <Link className="page-brand" to="/" aria-label="Leave and go to the drawOff home page" onClick={askToLeave}><Brand /></Link>
     <div className="corner"><SoundSwitch /><button className="btn-leave" onClick={askToLeave}>Leave</button></div>
     <section className="split-ground seats" aria-label="Artists">{(['left', 'right'] as const).map(side => {
       const artist = side === 'left' ? left : right;
       return <div key={side} className={`seat seat-${side}${artist ? '' : ' is-open'}`}>
-        <h2>{artist?.displayName ?? 'Open seat'}</h2>
+        <h2 style={{ ['--long' as string]: Math.max(1, ...(artist?.displayName ?? '').split(' ').map(word => word.length / 9)) }}>{artist?.displayName ?? 'Open seat'}</h2>
         <p>{artist ? [artist.id === socketId && 'You', artist.isHost && 'Host', !artist.connected && 'Reconnecting', typeof artist.rating === 'number' && `${artist.rating} rating`, artist.score ? points(artist.score) : '', streakOf(artist.playerId)].filter(Boolean).map(note => <span key={String(note)}>{note}</span>) : <span>Waiting for an artist</span>}</p>
       </div>;
     })}</section>
@@ -435,29 +436,31 @@ export default function Game() {
   </main>;
 
   const detail = [role && (role === 'judge' ? 'Judge' : 'Artist'), over && playerScore > 0 && points(playerScore), over && typeof myRating === 'number' && `${myRating} rating`].filter(Boolean).map(note => <span key={String(note)}>{note}</span>);
-  const announcement = error ? error : away && inRound ? `${away.displayName} lost connection. Their seat and drawing are saved while they come back.` : status.phase === 'results' ? over ? [verdict, status.result?.leftBy ? '' : news].filter(Boolean).join(' ') : '' : notice;
+  const announcement = error ? error : away && inRound ? `${away.displayName} lost connection. Their seat and drawing are saved while they come back.` : status.phase === 'results' ? over ? [verdict, status.result?.blank && typeof myRating === 'number' ? 'A canvas was left blank, so ratings stay put.' : '', status.result?.leftBy ? '' : news].filter(Boolean).join(' ') : '' : notice;
   const iAmDone = done.includes(playerId);
+  const onwardRival = participants.find(person => person.playerId !== playerId && onward.includes(person.playerId ?? ''))?.displayName;
+  const castVote = (side: Side) => { if (role !== 'judge' || status.phase !== 'voting' || !connected || seconds === 0 || vote === side) return; socket.current?.emit('cast_vote', { room: roomRef.current, vote: side }); setVote(side); };
   const otherDone = participants.some(person => person.role !== 'judge' && person.playerId !== playerId && done.includes(person.playerId ?? ''));
-  return <main className={`game phase-${status.phase} as-${role === 'judge' ? 'judge' : 'artist'}`} data-winner={winner}>
+  return <main key="game" className={`game phase-${status.phase} as-${role === 'judge' ? 'judge' : 'artist'}`} data-winner={winner}>
     <GameBar title={status.phase === 'results' ? resultText : status.phase === 'voting' ? `${status.prompt}: who did it better?` : status.prompt ?? 'Get ready'} note={announcement} problem={Boolean(error) || !connected || Boolean(away && inRound)}
       clock={status.phase === 'results' || status.phase === 'scoring' ? null : seconds} late={status.phase === 'drawing' && drawingOpen && seconds <= 10} detail={detail} onLeave={askToLeave} />
     {status.phase === 'results' && <div className={`result-actions${over ? '' : ' is-waiting'}`} inert={!over}>
-      <button className="btn btn-main" disabled={!isHost && seconds > 11} onClick={startRound}>{!isHost && seconds > 11 ? `Next round in ${seconds - 11}` : 'Next round'}</button>
+      {role !== 'judge' && <button className="btn btn-main" disabled={onward.includes(playerId)} onClick={startRound}>{onward.includes(playerId) ? 'Waiting for your rival' : 'Next round'}</button>}
       <button className="btn btn-soft" onClick={savePicture}>Save the picture</button>
       <span>{winner && streakOf(resultArtistFor(winner)?.playerId) && `${resultNameFor(winner)}: ${streakOf(resultArtistFor(winner)?.playerId)}`}</span>
-      <span>Back to the lobby in {seconds}</span>
+      <span>{onwardRival && role !== 'judge' ? `${onwardRival} is ready.` : `Back to the lobby in ${seconds}`}</span>
     </div>}
     <section className="split-ground boards">{(['left', 'right'] as const).map(side => <article key={side} className={`board board-${side}${role === side ? ' is-mine' : ''}${winner ? winner === side ? ' is-winner' : ' is-loser' : ''}`}>
       <div className="board-heading"><h2>{status.phase === 'results' ? resultNameFor(side) : nameFor(side)}{role === side && <small>You</small>}</h2>
         {status.phase === 'results' && !over && revealed >= .5 && people.left + people.right > 0 && <b className="board-votes">{people[side]}<small>{people[side] === 1 ? 'vote' : 'votes'}</small></b>}
         {status.phase === 'results' && over && (ratingFor(side) ? <b className="board-votes">{ratingFor(side)!.delta >= 0 ? '+' : '−'}{Math.abs(ratingFor(side)!.delta)}</b> : <span>{points(resultScoreFor(side))}</span>)}
       </div>
-      <div className="board-paper">{winner === side && <Crown />}{reactions.filter(item => item.side === side).map(item => <span className="reaction" key={item.key} style={{ left: `${14 + (item.key * 37) % 60}%` }}>{REACTIONS[item.word]}</span>)}
+      <div className={`board-paper${role === 'judge' && status.phase === 'voting' ? ' is-pickable' : ''}${vote === side && status.phase === 'voting' ? ' is-picked' : ''}`} onClick={() => castVote(side)}>{winner === side && <Crown />}{reactions.filter(item => item.side === side).map(item => <span className="reaction" key={item.key} style={{ left: `${14 + (item.key * 37) % 60}%` }}>{REACTIONS[item.word]}</span>)}
       <canvas ref={el => { canvases.current[side] = el; }} aria-label={`${nameFor(side)} drawing canvas`} style={{ touchAction: role === side ? 'none' : 'pan-y' }} onContextMenu={e => e.preventDefault()} onPointerDown={e => { if (!canDraw || role !== side || active.current || seconds === 0 || (e.button !== 0 && e.button !== 2)) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); active.current = { side, pointer: e.pointerId, strokeId: crypto.randomUUID(), previewPointIndex: 0, stroke: { type: e.button === 2 ? 'eraser' : brush.tool, colour: brush.colour, width: brush.width, points: [canvasPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())] } }; sendPreview(e.timeStamp, true); paint(side); }} onPointerMove={e => { const drawing = active.current; if (!drawing || drawing.pointer !== e.pointerId || drawing.side !== side) return; const from = drawing.stroke.points.at(-1); if (drawing.stroke.points.length < 5000) drawing.stroke.points.push(canvasPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())); const to = drawing.stroke.points.at(-1); if (from && to) scratch(Math.hypot(to.x - from.x, to.y - from.y), e.timeStamp - lastMoveAt.current, drawing.stroke.type === 'eraser'); lastMoveAt.current = e.timeStamp; sendPreview(e.timeStamp); paint(side); }} onPointerUp={e => { if (active.current?.pointer === e.pointerId) finish(); }} onPointerCancel={() => finish(true)} onLostPointerCapture={() => finish(true)} /></div>
       {status.phase === 'drawing' && role === side && <DrawingTools brush={brush} onBrush={setBrush} onUndo={undo} onRedo={redo} disabled={!canDraw || iAmDone} done={iAmDone} onDone={() => { if (histories.current[side].index < 0) { setHint('Draw something first. Then you can be done.'); return; } setHint(''); socket.current?.emit('artist_done', { room: roomRef.current, done: !iAmDone }); }} />}
       {status.phase === 'drawing' && role === side && (hint || iAmDone || otherDone) && <p className="board-note" role="status">{hint ? hint : iAmDone ? 'Waiting for your rival to finish.' : 'Your rival is done. Finish when you’re ready.'}</p>}
       {role === 'judge' && status.phase === 'drawing' && drawingOpen && <div className="reactions" role="group" aria-label={`Tell ${nameFor(side)} what you think`}>{REACTIONS.map((word, index) => <button key={word} type="button" onClick={() => socket.current?.emit('react', { room: roomRef.current, side, word: index })}>{word}</button>)}</div>}
-      {role === 'judge' && status.phase === 'voting' && <button className="btn btn-vote" disabled={!connected || seconds === 0} aria-pressed={vote === side} onClick={() => { socket.current?.emit('cast_vote', { room: roomRef.current, vote: side }); setVote(side); }}>{vote === side ? 'Your pick' : `Vote for ${nameFor(side)}`}</button>}
+      {role === 'judge' && status.phase === 'voting' && <button className="btn btn-vote" disabled={!connected || seconds === 0} aria-pressed={vote === side} onClick={() => castVote(side)}>{vote === side ? 'Your pick' : `Vote for ${nameFor(side)}`}</button>}
       {status.phase === 'results' && (aiReasoningFor(side) || status.result?.rated) && <div className="board-verdict">
         {aiReasoningFor(side) && <><p><ScoreCount value={aiScoreFor(side) ?? 0} at={Math.max(0, (revealed - .72) / .2)} /><span>AI score</span></p><p>{over && aiReasoningFor(side)}</p></>}
         {status.result?.rated && over && <p className="rating-change">{(change => change ? <>Rating {change.before} → <strong>{change.rating}</strong></> : 'Updating rating…')(ratingFor(side))}</p>}

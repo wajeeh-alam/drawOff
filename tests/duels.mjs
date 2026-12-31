@@ -57,7 +57,7 @@ try {
   // A ghost keeps a record of the fights its artist missed.
   const revenge = (await call('', 'e', { slug: 'rocket', name: 'Eve', strokes, opponentId: made.data.left.id })).data;
   await call(`/${revenge.id}/vote`, 'f', { side: 'right' });
-  assert.deepEqual((await call('/mine', 'a')).data, { duels: [{ id: made.data.id, word: 'Rocket', rival: made.data.right.name, leftVotes: 1, rightVotes: 1 }], ghost: { fights: 1, wins: 1, losses: 0 } });
+  assert.deepEqual((await call('/mine', 'a')).data, { duels: [{ id: made.data.id, word: 'Rocket', rival: made.data.right.name, leftVotes: 1, rightVotes: 1 }], ghost: { fights: 1, wins: 1, losses: 0, latest: { id: revenge.id, rival: 'Eve' } } });
 
   // Two reports remove a drawing everywhere.
   await call(`/${made.data.id}/report`, 'b', { side: 'left' });

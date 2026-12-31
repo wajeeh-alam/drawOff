@@ -91,7 +91,7 @@ try {
   // Two artists who are done do not wait for the clock, and heckles are a fixed set.
   await delay(20);
   const again = event(cat.socket, 'round_started');
-  [ann, back, cat].find(player => player.socket.id === cat.snapshot.hostId).socket.emit('start_round', { room });
+  for (const player of [ann, back, cat].filter(player => player.role !== 'judge')) player.socket.emit('start_round', { room });
   const quick = await again;
   await delay(Math.max(0, quick.startsAt - Date.now()) + 40);
   const heard = [];
@@ -109,10 +109,14 @@ try {
   critic.socket.emit('cast_vote', { room, vote: 'left' });
   await second;
 
-  // The host can go straight to the next round, and gone for good still ends it.
+  // One artist cannot end the result for the other. Both can move on together.
   const rematch = event(cat.socket, 'round_started');
-  const host = [ann, back, cat].find(player => player.socket.id === cat.snapshot.hostId);
-  host.socket.emit('start_round', { room });
+  const pair = [ann, back, cat].filter(player => player.role !== 'judge');
+  pair[0].socket.emit('start_round', { room });
+  await delay(80);
+  assert.equal(cat.snapshot.onward.length, 1);
+  assert.equal(cat.status.phase === 'drawing', false);
+  pair[1].socket.emit('start_round', { room });
   await rematch;
   await delay(20);
   const quitter = [ann, back, cat].find(player => player.role === 'left');

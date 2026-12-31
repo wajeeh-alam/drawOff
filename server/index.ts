@@ -191,6 +191,8 @@ interface RoomState {
         judged?: boolean;
         /** Set when the round ended because this artist walked out. */
         leftBy?: string;
+        /** An artist never drew, so ratings stay put. */
+        blank?: boolean;
         ratings?: RatingChange[];
     } | null;
     /** Set while a round that can change ratings is in progress. */
@@ -221,6 +223,8 @@ interface RoomState {
     drewForMs: number;
     /** Artists who have put their pens down early. */
     done: Set<string>;
+    /** Artists who want the next round while the result is still showing. */
+    onward: Set<string>;
     streak: { playerId: string; count: number } | null;
     votes: Map<string, Vote>;
     drawingSnapshots: Record<Vote, string | null>;
@@ -287,6 +291,7 @@ function createRoom(roomId: string | undefined = undefined, source: RoomSource =
         settling: false,
         drewForMs: ROUND_DURATION_MS,
         done: new Set(),
+        onward: new Set(),
         streak: null,
         votes: new Map(),
         drawingSnapshots: { left: null, right: null },
@@ -473,6 +478,7 @@ function clearRoundTimers(room: RoomState) {
     room.autoStartAt = null;
     room.settling = false;
     room.done.clear();
+    room.onward.clear();
     room.endTimer = undefined;
     room.tickTimer = undefined;
     room.scoringTimer = undefined;
@@ -511,6 +517,7 @@ function roomSnapshot(roomId: string, room: RoomState) {
         autoStartAt: room.autoStartAt,
         streak: room.streak,
         done: [...room.done],
+        onward: [...room.onward],
         participants,
     };
 }
@@ -711,6 +718,7 @@ function finishRound(roomId: string, room: RoomState) {
         aiError: describeAiError(room),
         judged,
         rated: room.ratedRound !== null && judged && bothDrew,
+        blank: !bothDrew,
     };
     room.roundEndsAt = displayUntil;
     io.to(roomId).emit('round_ended', room.result);
@@ -1160,13 +1168,20 @@ io.on('connection', (socket) => {
         await withAdmissionLock(() => {
             const room = rooms.get(cleanRoomId);
             const member = room?.members.get(socket.id);
-            // After the reveal has had its moment, anyone may move the room along.
-            const moveOn = room?.phase === 'results' && room.roundEndsAt !== null && Date.now() > room.roundEndsAt - RESULT_DISPLAY_MS + 5_000;
-            if (!room || !member || (room.hostId !== socket.id && !moveOn)) {
+            // A result belongs to both artists, so neither can end it for the other.
+            if (room && member && room.phase === 'results') {
+                const artists = connectedMembers(room).filter(([, candidate]) => candidate.role !== 'judge').map(([, candidate]) => candidate.playerId);
+                if (member.role === 'judge') return;
+                room.onward.add(member.playerId);
+                if (!artists.every((playerId) => room.onward.has(playerId))) { emitLobbySnapshot(cleanRoomId, room); return; }
+                closeResults(cleanRoomId, room);
+                startRound(cleanRoomId, room);
+                return;
+            }
+            if (!room || !member || room.hostId !== socket.id) {
                 socket.emit('round_start_error', { code: 'not_host' });
                 return;
             }
-            closeResults(cleanRoomId, room); // Rematch: skip the rest of the reveal.
             const result = startRound(cleanRoomId, room);
             if (!result.ok) socket.emit('round_start_error', result);
         });

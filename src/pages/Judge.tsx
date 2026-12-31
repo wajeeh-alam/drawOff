@@ -11,7 +11,7 @@ import { playVote } from '../utils/sound';
 type Side = 'left' | 'right';
 
 /** One duel to judge. Press a side, and see whether other people agree. */
-function JudgeDuel({ duel, notice, onLeave, onNext }: { duel: Duel; notice?: string; onLeave: (event: MouseEvent) => void; onNext: () => void }) {
+function JudgeDuel({ duel, notice, challenge = false, onLeave, onNext }: { duel: Duel; notice?: string; challenge?: boolean; onLeave: (event: MouseEvent) => void; onNext: () => void }) {
     const [votes, setVotes] = useState({ left: duel.leftVotes, right: duel.rightVotes });
     const [pick, setPick] = useState<Side | null>(duel.vote ?? null);
     const [reported, setReported] = useState(false);
@@ -35,8 +35,8 @@ function JudgeDuel({ duel, notice, onLeave, onNext }: { duel: Duel; notice?: str
     const target = duel.left.house ? duel.right : duel.left;
     return (
         <main className="game solo judging" data-winner={winner ?? undefined}>
-            <GameBar title={title} note={error || notice || (pick ? `${votes.left} to ${votes.right} so far.` : 'Press the drawing you like more.')} problem={Boolean(error)} onLeave={onLeave} leaveLabel="Home" />
-            {pick && <div className="result-actions"><button className="btn btn-main" autoFocus onClick={onNext}>Next duel</button><Link className="btn btn-soft" to={`/solo/${duel.slug}?ghost=${target.id}`}>Draw against {target.name}</Link></div>}
+            <GameBar title={title} note={error || notice || (pick ? `${votes.left} to ${votes.right} so far.` : challenge ? `Press the one you like more. Then take on ${target.name} yourself.` : 'Press the drawing you like more.')} problem={Boolean(error)} onLeave={onLeave} leaveLabel="Home" />
+            {pick && <div className="result-actions"><Link className={`btn ${challenge ? 'btn-main' : 'btn-soft'}`} style={{ order: challenge ? 0 : 1 }} to={`/solo/${duel.slug}?ghost=${target.id}`}>Draw against {target.name}</Link><button className={`btn ${challenge ? 'btn-soft' : 'btn-main'}`} onClick={onNext}>Next duel</button></div>}
             <DuelBoards duel={duel} winner={winner} share={pick && total ? votes.left / total : undefined} onPick={pick ? undefined : vote}
                 heading={side => <><h2>{duel[side].name}</h2>{pick ? <b className="board-votes">{votes[side]}</b> : !duel[side].house && <button className="btn-report" disabled={reported} onClick={() => { setReported(true); void reportDrawing(duel.id, side).catch(() => setReported(false)); }}>{reported ? 'Reported' : 'Report'}</button>}</>}>
                 {side => (!pick || pick === side) && <button className="btn btn-vote" disabled={Boolean(pick)} aria-pressed={pick === side} onClick={() => vote(side)}>{pick === side ? 'Your pick' : `${duel[side].name} did it better`}</button>}
@@ -54,7 +54,7 @@ export function JudgeStream({ first, notice, onLeave }: { first?: Duel; notice?:
         nextDuel(seen.current).then(found => { if (found) seen.current.push(found.id); setDuel(found); setError(''); }).catch((problem: Error) => setError(problem.message));
     }, []);
     useEffect(() => { if (!first) load(); }, [first, load]);
-    if (duel) return <JudgeDuel key={duel.id} duel={duel} notice={notice} onLeave={onLeave} onNext={load} />;
+    if (duel) return <JudgeDuel key={duel.id} duel={duel} challenge={duel.id === first?.id && !duel.left.house} notice={notice} onLeave={onLeave} onNext={load} />;
     return <NoticePage>{error ? <><h1>That didn’t load.</h1><p className="lede">{error}</p><button className="btn btn-main" onClick={load}>Try again</button></>
         : duel === null ? <><h1>You’ve judged them all.</h1><p className="lede">Now give someone else something to judge.</p><Link className="btn btn-main" to="/solo">Draw today’s word</Link><Link className="text-link" to="/">Home</Link></>
         : <h1>Finding a duel…</h1>}</NoticePage>;

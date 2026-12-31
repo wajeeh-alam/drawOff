@@ -110,7 +110,7 @@ button { cursor: pointer; }
 .lobby { position: relative; min-height: 100dvh; display: grid; grid-template-rows: minmax(300px, 1fr) auto; }
 .seat { align-self: end; min-width: 0; padding: 112px calc(var(--edge) + 2 * var(--slant)) 40px var(--edge); color: #fff; }
 .seat-right { padding-inline: calc(var(--edge) + var(--slant)) var(--edge); color: var(--ink); }
-.seat h2 { font-size: clamp(36px, min(6.4vw, 13vh), 112px); overflow-wrap: anywhere; text-wrap: balance; }
+.seat h2 { font-size: calc(clamp(36px, min(6.4vw, 13vh), 112px) / var(--long, 1)); overflow-wrap: anywhere; text-wrap: balance; }
 .seat p { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 16px; font-size: 18px; font-weight: 600; }
 .seat.is-open h2 { opacity: .72; animation: waiting 1.8s ease-in-out infinite alternate; }
 @keyframes waiting { to { opacity: .4; } }
@@ -155,7 +155,9 @@ button { cursor: pointer; }
 .board-paper { position: relative; }
 .board canvas { display: block; width: 100%; aspect-ratio: 4 / 3; background: var(--paper); }
 .board.is-mine canvas { cursor: crosshair; }
-.board canvas.is-pickable { cursor: pointer; }
+.is-pickable, .board canvas.is-pickable { cursor: pointer; }
+.is-picked { box-shadow: 0 0 0 5px var(--ink); }
+@media (hover: hover) { .is-pickable:hover:not(.is-picked) { box-shadow: 0 0 0 5px #fff; } }
 .board .btn { width: 100%; margin-top: 12px; }
 .btn-vote { background: var(--ink); color: #fff; }
 .btn-vote[aria-pressed=true] { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 3px var(--ink); opacity: 1; }
@@ -266,7 +268,7 @@ button { cursor: pointer; }
     .seats { --slant: 12px; }
     .seat { padding: 104px calc(8px + var(--slant)) 28px var(--edge); }
     .seat-right { padding-inline: calc(8px + var(--slant)) var(--edge); }
-    .seat h2 { font-size: clamp(22px, 6.4vw, 48px); line-height: 1; }
+    .seat h2 { font-size: calc(clamp(22px, 6.4vw, 48px) / var(--long, 1)); line-height: 1; }
     .seat p { flex-direction: column; margin-top: 12px; font-size: 16px; }
     .lobby-desk { grid-template-columns: 1fr; align-content: start; gap: 32px; padding: 28px var(--edge) 32px; }
     .lobby-start .btn { width: 100%; }
@@ -296,7 +298,7 @@ button { cursor: pointer; }
     .crown { left: 74%; width: 62px; }
     .phase-drawing.as-judge .board { --paper-width: calc((100svh - 372px) / 2 * 4 / 3); }
     .phase-voting .board, .phase-scoring .board, .judging .board { --paper-width: calc((100svh - 400px) / 2 * 4 / 3); }
-    .phase-results .board { --paper-width: calc((100svh - 330px) / 2 * 4 / 3); }
+    .phase-results .board { --paper-width: calc((100svh - 412px) / 2 * 4 / 3); }
     .phase-results .board.is-winner { --paper-width: calc((100svh - 470px) / 1.6 * 4 / 3); }
     .result-actions.is-waiting { display: none; }
     .board .btn { min-height: 48px; margin-top: 8px; }
@@ -342,8 +344,10 @@ button { cursor: pointer; }
     .brand { font-size: 20px; line-height: 32px; } .btn-leave { padding: 0 10px; } .game-side { gap: 4px; } .game-clock { font-size: 34px; margin-right: 4px; }
     .tool-switch button { padding: 0 7px; } .tools .tool-done { padding: 0 9px; } .tool-history button { min-width: 36px; }
 }
-@media (max-height: 700px) and (min-width: 761px) {
+@media (max-height: 700px) and (min-width: 761px), (min-width: 761px) and (max-width: 1100px) {
     .tools button:not(.tool-colours button) { padding: 0 9px; } .tools .tool-history button { min-width: 38px; padding: 0; }
+}
+@media (max-height: 700px) and (min-width: 761px) {
     .split-page-body { padding-block: 88px 24px; }
     .split-page .lede { margin: 12px 0 24px; }
     .stack input { height: 52px; margin-bottom: 16px; }
