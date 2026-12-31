@@ -190,7 +190,7 @@ duelsRouter.get('/api/duels/next', async (req, res) => {
 /** What happened to this visitor's drawings, including fights their ghost had without them. */
 duelsRouter.get('/api/duels/mine', async (req, res) => {
     const player = hashPlayerKey(req.get('x-player-key'));
-    if (!player) return res.json({ duels: [], ghost: { fights: 0, wins: 0 } });
+    if (!player) return res.json({ duels: [], ghost: { fights: 0, wins: 0, losses: 0 } });
     const [mine, ghost] = await db.batch([
         {
             sql: `SELECT d.id, d.slug, d.left_votes, d.right_votes, d.ai, d.right_id, r.name AS rival FROM solo_duels d
@@ -205,17 +205,17 @@ duelsRouter.get('/api/duels/mine', async (req, res) => {
             args: [player, player],
         },
     ], 'read');
-    const won = (ghost?.rows ?? []).filter((row) => {
+    // Same rule as live rounds: people first, the AI only settles a draw.
+    const leads = (ghost?.rows ?? []).map((row) => {
         const ai = row.ai ? JSON.parse(String(row.ai)) as NonNullable<Duel['ai']> : null;
-        const lead = Number(row.right_votes) - Number(row.left_votes) + (ai ? Math.sign(ai.right - ai.left) : 0);
-        return lead === 0 ? Boolean(ai && ai.right > ai.left) : lead > 0;
-    }).length;
+        return Number(row.right_votes) - Number(row.left_votes) || (ai ? ai.right - ai.left : 0);
+    });
     return res.json({
         duels: (mine?.rows ?? []).flatMap((row) => {
             const entry = findWord(row.slug), rivalId = String(row.right_id);
             return entry ? [{ id: String(row.id), word: entry.word, rival: isHouse(rivalId) ? HOUSE[rivalId] : String(row.rival ?? 'Someone'), leftVotes: Number(row.left_votes), rightVotes: Number(row.right_votes) }] : [];
         }),
-        ghost: { fights: ghost?.rows.length ?? 0, wins: won },
+        ghost: { fights: leads.length, wins: leads.filter((lead) => lead > 0).length, losses: leads.filter((lead) => lead < 0).length },
     });
 });
 

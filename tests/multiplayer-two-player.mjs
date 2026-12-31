@@ -123,6 +123,15 @@ try {
   });
   assert.equal(joined.winner, 'Ben');
   assert.equal(joined.result.leftVotes + joined.result.rightVotes, 2, 'one human vote plus one AI vote');
+  // One judge against the AI is level on votes, and the person decides.
+  const [dot, eli] = [await join('Dot', 'd', 'game_TIEBRK'), await join('Eli', 'e', 'game_TIEBRK')];
+  const fay = await join('Fay', 'f', 'game_TIEBRK');
+  const overruled = await play(dot, eli, '90', '10', async () => {
+    await event(fay.socket, 'round_status', status => status.phase === 'voting');
+    fay.socket.emit('cast_vote', { room: fay.room, vote: eli.role });
+  });
+  assert.equal(overruled.winner, 'Eli');
+  assert.deepEqual([overruled.result.leftVotes, overruled.result.rightVotes], [1, 1]);
   console.log('PASS: two-player AI judging, ties, outages, withheld drawings, and late judges');
 } finally {
   for (const socket of sockets) socket.disconnect();

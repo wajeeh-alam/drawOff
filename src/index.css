@@ -191,7 +191,7 @@ button { cursor: pointer; }
 .result-actions { min-height: 68px; transition: opacity .3s; }
 .result-actions.is-waiting { opacity: 0; }
 .result-actions button:disabled { opacity: .7; }
-.sign-form { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.sign-form { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .sign-form label { margin-right: 8px; font-weight: 650; }
 .sign-form input { width: 220px; height: 52px; padding: 0 16px; border: 0; background: var(--field); font-weight: 600; }
 .sign-form input::placeholder { color: #66638a; opacity: 1; }
@@ -281,7 +281,12 @@ button { cursor: pointer; }
     .board-heading h2 { font-size: 22px; } .board-votes { font-size: 34px; }
     .board.is-mine { order: -1; }
     /* Your own canvas is large, the rival's fits what is left. Judges get both at once. */
-    .phase-drawing .board:not(.is-mine) { --paper-width: 62%; }
+    /* The rival draws in a small window beside the word, always in sight. */
+    .phase-drawing:is(.as-artist, .solo) .game-prompt { min-height: 84px; padding-right: 128px; }
+    .phase-drawing:is(.as-artist, .solo) .board:not(.is-mine) { position: absolute; z-index: 2; right: var(--edge); top: 66px; width: 116px; min-width: 0; padding: 4px; }
+    .phase-drawing:is(.as-artist, .solo) .board:not(.is-mine) .board-heading { display: none; }
+    .phase-drawing:is(.as-artist, .solo) .board:not(.is-mine) .reaction { font-size: 13px; padding: 2px 6px; }
+    .phase-drawing:is(.as-artist, .solo) .boards { position: static; isolation: auto; align-content: stretch; }
     .phase-drawing.as-judge .board { --paper-width: calc((100svh - 350px) / 2 * 4 / 3); }
     .phase-voting .board, .phase-scoring .board, .judging .board { --paper-width: calc((100svh - 400px) / 2 * 4 / 3); }
     .phase-results .board { --paper-width: calc((100svh - 330px) / 2 * 4 / 3); }
@@ -304,18 +309,21 @@ button { cursor: pointer; }
     .game-prompt h1 { font-size: 24px; } .game-clock { font-size: 36px; }
     .boards { padding-block: 6px; gap: 0 28px; }
     .board-heading { min-height: 32px; padding: 0; } .board-heading h2 { font-size: 18px; }
-    .phase-drawing .boards { grid-template-columns: 1.9fr 1fr; }
-    .phase-drawing .boards:has(.board-right.is-mine) { grid-template-columns: 1fr 1.9fr; }
-    .phase-drawing .board.is-mine { width: 100%; display: grid; grid-template-columns: minmax(0, calc((100svh - 118px) * 4 / 3)) minmax(150px, 1fr); column-gap: 8px; }
+    .phase-drawing .boards { grid-template-columns: 2.7fr 1fr; }
+    .phase-drawing .boards:has(.board-right.is-mine) { grid-template-columns: 1fr 2.7fr; }
+    .phase-drawing .board.is-mine { width: 100%; display: grid; grid-template-columns: minmax(0, calc((100svh - 118px) * 4 / 3)) minmax(204px, 1fr); column-gap: 8px; }
     .phase-drawing .board.is-mine .board-heading { grid-column: 1 / -1; }
     .phase-drawing .board.is-mine .tools { align-content: start; padding: 4px; }
-    .tool-colours { flex-wrap: wrap; } .tool-colours button, .tool-custom { flex: 0 0 25%; height: 34px; }
+    .phase-drawing .board.is-mine .tools { gap: 4px; }
+    .tool-colours { flex-wrap: wrap; } .tool-colours button, .tool-custom { flex: 0 0 14.28%; height: 32px; }
+    .tools button { height: 40px; } .tool-switch { flex: 1 0 100%; } .tool-switch button { flex: 1; } .tool-size { order: 0; flex: 1 0 100%; max-width: none; }
+    .tool-history { margin: 0; } .tools .tool-done { flex: 1; padding: 0 8px; }
     .countdown strong { font-size: 52px; } .countdown b { margin: 0; font-size: 52px; }
 }
 @media (max-width: 560px) {
     .tool-size { order: 1; flex: 1 0 100%; max-width: none; padding: 0 8px; }
     .tool-colours { flex-wrap: wrap; } .tool-colours button, .tool-custom { flex: 1 0 14%; height: 42px; }
-    .tool-switch button { padding: 0 11px; } .tools { column-gap: 6px; } .tools .tool-done { padding: 0 14px; }
+    .tool-switch button { padding: 0 9px; } .tools { column-gap: 4px; } .tools .tool-done { padding: 0 11px; } .tools .tool-history button { min-width: 38px; }
     .reactions button { min-height: 40px; font-size: 14px; }
     .sign-form { justify-content: flex-start; } .sign-form label { flex: 1 0 100%; margin: 0; } .sign-form input { flex: 1 1 140px; width: 0; }
 }

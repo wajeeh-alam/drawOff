@@ -57,7 +57,7 @@ try {
   // A ghost keeps a record of the fights its artist missed.
   const revenge = (await call('', 'e', { slug: 'rocket', name: 'Eve', strokes, opponentId: made.data.left.id })).data;
   await call(`/${revenge.id}/vote`, 'f', { side: 'right' });
-  assert.deepEqual((await call('/mine', 'a')).data, { duels: [{ id: made.data.id, word: 'Rocket', rival: made.data.right.name, leftVotes: 1, rightVotes: 1 }], ghost: { fights: 1, wins: 1 } });
+  assert.deepEqual((await call('/mine', 'a')).data, { duels: [{ id: made.data.id, word: 'Rocket', rival: made.data.right.name, leftVotes: 1, rightVotes: 1 }], ghost: { fights: 1, wins: 1, losses: 0 } });
 
   // Two reports remove a drawing everywhere.
   await call(`/${made.data.id}/report`, 'b', { side: 'left' });
@@ -65,7 +65,7 @@ try {
   assert.equal((await call(`/${made.data.id}`, 'c')).status, 200, 'one person cannot remove a drawing');
   await call(`/${made.data.id}/report`, 'c', { side: 'left' });
   assert.equal((await call(`/${made.data.id}`, 'c')).status, 404);
-  assert.equal((await call(`/opponent?word=rocket&ghost=${made.data.left.id}`, 'd')).data.house, true);
+  assert.notEqual((await call(`/opponent?word=rocket&ghost=${made.data.left.id}`, 'd')).data.name, 'Annie');
 
   console.log('PASS: ghost opponents, saved duels, validation, one vote each, reports, private keys');
 } finally { server.kill('SIGTERM'); }

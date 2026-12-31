@@ -13,6 +13,15 @@ import { signature } from '../utils/playerName';
 import { play, playMusic, scratch, stopScratch } from '../utils/sound';
 
 const COUNTDOWN_MS = 3_500;
+const SAVED = 'drawoff-solo-round';
+interface SavedRound { slug: string; ghostId: string; startsAt: number; strokes: TimedStroke[] }
+/** A refresh should not cost anyone their drawing. */
+function unfinished(slug: string): SavedRound | null {
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(SAVED) ?? 'null') as SavedRound | null;
+        return saved?.slug === slug && Date.now() < saved.startsAt + SOLO_ROUND_MS - 1_000 ? saved : null;
+    } catch { return null; }
+}
 interface RoundProps { slug: string; ghostId?: string | null; notice?: string; onLeave: (event: MouseEvent) => void; onAgain: (slug: string) => void }
 
 /** One player, one word, sixty seconds, and somebody else's hand drawing next to yours. */
@@ -27,16 +36,24 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
     const [error, setError] = useState('');
     const [brush, setBrush] = useState<Brush>({ tool: 'brush', colour: '#1b1840', width: 10 });
     const [me] = useState(signature);
-    const [drawn, setDrawn] = useState(0);
+    const [saved] = useState(() => unfinished(entry.slug));
+    const [drawn, setDrawn] = useState(saved?.strokes.length ?? 0);
+    const [hint, setHint] = useState('');
     const mine = useRef<HTMLCanvasElement>(null), theirs = useRef<HTMLCanvasElement>(null);
-    const strokes = useRef<TimedStroke[]>([]), undone = useRef<TimedStroke[]>([]), active = useRef<TimedStroke | null>(null);
+    const strokes = useRef<TimedStroke[]>(saved?.strokes ?? []), undone = useRef<TimedStroke[]>([]), active = useRef<TimedStroke | null>(null);
     const lastMove = useRef(0), sent = useRef(false);
 
     useEffect(() => {
         let stop = false;
-        findOpponent(entry.slug, ghostId).catch((): GhostDrawing => ({ id: 'pip', name: 'Pip', house: true, strokes: null })).then(found => { if (!stop) { setGhost(found); setStartsAt(Date.now() + COUNTDOWN_MS); } });
+        findOpponent(entry.slug, saved?.ghostId ?? ghostId).catch((): GhostDrawing => ({ id: 'pip', name: 'Pip', house: true, strokes: null })).then(found => { if (!stop) { setGhost(found); setStartsAt(saved?.startsAt ?? Date.now() + COUNTDOWN_MS); } });
         return () => { stop = true; };
-    }, [entry.slug, ghostId]);
+    }, [entry.slug, ghostId, saved]);
+    useEffect(() => {
+        if (!ghost || phase !== 'drawing') return;
+        try { sessionStorage.setItem(SAVED, JSON.stringify({ slug: entry.slug, ghostId: ghost.id, startsAt, strokes: strokes.current })); } catch { /* too large or blocked: a refresh starts over */ }
+    }, [ghost, startsAt, drawn, phase, entry.slug]);
+    // Leaving inside the app ends the round; only a refresh brings it back.
+    useEffect(() => () => sessionStorage.removeItem(SAVED), []);
 
     const send = useCallback(async () => {
         if (!ghost) return;
@@ -50,6 +67,7 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
     const finish = useCallback(() => {
         if (sent.current) return;
         sent.current = true;
+        sessionStorage.removeItem(SAVED);
         if (active.current) { strokes.current.push(active.current); active.current = null; }
         stopScratch(); playMusic(null); play('pensDown'); setOpen(false);
         if (strokes.current.length) void send(); else setError('You didn’t draw anything, so there is nothing to judge.');
@@ -95,7 +113,7 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
         stroke.points.push(point); stroke.to = Math.min(SOLO_ROUND_MS, Date.now() - startsAt);
         scratch(distance, event.timeStamp - lastMove.current, stroke.type === 'eraser'); lastMove.current = event.timeStamp;
     };
-    const up = () => { stopScratch(); if (!active.current) return; strokes.current.push(active.current); undone.current = []; active.current = null; setDrawn(strokes.current.length); };
+    const up = () => { stopScratch(); if (!active.current) return; strokes.current.push(active.current); undone.current = []; active.current = null; setHint(''); setDrawn(strokes.current.length); };
     const undo = () => { const last = strokes.current.pop(); if (last) { undone.current.push(last); play('undo'); setDrawn(strokes.current.length); } };
     const redo = () => { const last = undone.current.pop(); if (last) { strokes.current.push(last); play('undo'); setDrawn(strokes.current.length); } };
 
@@ -109,7 +127,8 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
                     <div className="board-heading"><h2>{me.name}<small>You</small></h2></div>
                     <div className="board-paper"><canvas ref={mine} aria-label="Your canvas" style={{ touchAction: 'none' }} onContextMenu={event => event.preventDefault()} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} /></div>
                     {error ? <div className="board-actions">{drawn > 0 && <button className="btn btn-main" onClick={() => void send()}>Send it again</button>}<button className="btn btn-light" onClick={() => onAgain(entry.slug)}>Draw it again</button></div>
-                        : <DrawingTools brush={brush} onBrush={setBrush} onUndo={undo} onRedo={redo} disabled={!open} onDone={() => { if (drawn > 0) finish(); }} />}
+                        : <DrawingTools brush={brush} onBrush={setBrush} onUndo={undo} onRedo={redo} disabled={!open} onDone={() => { if (drawn > 0) finish(); else setHint('Draw something first. Then you can be done.'); }} />}
+                    {hint && !error && <p className="board-note" role="status">{hint}</p>}
                 </article>
                 <article className="board board-right">
                     <div className="board-heading"><h2>{ghost?.name ?? '…'}<small>Recorded</small></h2></div>

@@ -678,9 +678,13 @@ function finishRound(roomId: string, room: RoomState) {
         if (vote === 'left') leftVotes += 1;
         else rightVotes += 1;
     }
-    const winner: Vote | 'tie' = leftVotes === rightVotes
-        ? aiPick
-        : leftVotes > rightVotes ? 'left' : 'right';
+    // The AI is one vote. If it only draws level with the judges, the judges win:
+    // otherwise a lone judge who disagrees with it could never decide anything.
+    const judges = voteTally(room);
+    const judgesPick: Vote | 'tie' = judges.leftVotes === judges.rightVotes ? 'tie' : judges.leftVotes > judges.rightVotes ? 'left' : 'right';
+    const winner: Vote | 'tie' = leftVotes !== rightVotes
+        ? leftVotes > rightVotes ? 'left' : 'right'
+        : judgesPick !== 'tie' ? judgesPick : aiPick;
     const leftArtist = [...room.members.values()].find((member) => member.role === 'left');
     const rightArtist = [...room.members.values()].find((member) => member.role === 'right');
     const winningArtist = winner === 'left' ? leftArtist : winner === 'right' ? rightArtist : undefined;
@@ -867,6 +871,7 @@ function removeMember(roomId: string, socketId: string, reason: 'artist_left' | 
     room.votes.delete(socketId);
     socketRooms.delete(socketId);
     if (room.hostId === socketId) room.hostId = null;
+    io.to(roomId).emit('member_left', { name: member.displayName });
     if (member.role === 'left' || member.role === 'right') cancelRound(roomId, room, reason, member.playerId, member.displayName, false);
     transferHost(room);
     const changedMembers = reconcileLobbyRoles(room);

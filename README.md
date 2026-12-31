@@ -1,6 +1,6 @@
 # drawOff
 
-A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. Results show for 16 seconds, or until the host starts the next round. A host starts once both artists are connected. With `GEMINI_API_KEY` set, two players are enough: the AI judges alone and the voting phase is skipped. Without it, at least one human judge is needed.
+A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. The AI is one vote; if that only makes it a tie, the judges' choice stands. It decides when judges are split or nobody votes. Results show for 16 seconds, or until the host starts the next round. A host starts once both artists are connected. With `GEMINI_API_KEY` set, two players are enough: the AI judges alone and the voting phase is skipped. Without it, at least one human judge is needed.
 
 ## Run locally
 

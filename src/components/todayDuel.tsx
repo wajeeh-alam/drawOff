@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { dailyStreak, drawnToday, loadDuel, myDuels } from '../solo/api';
 import { houseDrawing } from '../solo/house';
 import { paintCanvas } from '../solo/paint';
-import { wordOfTheDay, type Duel } from '../solo/words';
+import { wordAfter, wordOfTheDay, type Duel } from '../solo/words';
 
 const LOOP_MS = 7_500, HOLD_MS = 2_500;
 
@@ -28,7 +28,7 @@ export function TodayDuel() {
             <div className="today-words">
                 <h2 id="today-title">Nobody online? Duel a ghost.</h2>
                 <p>Draw today’s word against a recorded hand that draws right beside you. Then send the link, and friends can vote or take you on.</p>
-                <div className="actions"><Link className="btn btn-main" to="/solo">Draw {today.word}</Link><Link className="btn btn-light" to="/judge">Judge a duel</Link></div>
+                <div className="actions"><Link className="btn btn-main" to={done ? `/solo/${wordAfter(today.slug).slug}` : '/solo'}>Draw {done ? wordAfter(today.slug).word : today.word}</Link><Link className="btn btn-light" to="/judge">Judge a duel</Link></div>
                 {(mine || streak > 0) && <p className="today-mine">{mine && <Link className="text-link" to={`/d/${mine.id}`}>Your {mine.word}: {mine.leftVotes} to {mine.rightVotes} against {mine.right.name}</Link>}{streak > 0 && <span>{streak} day{streak === 1 ? '' : 's'} in a row{done ? '' : '. Draw today to keep it'}</span>}</p>}
             </div>
             <div className="today-boards" aria-hidden="true"><canvas ref={left} /><canvas ref={right} /></div>

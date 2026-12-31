@@ -7,6 +7,8 @@ import { News } from '../components/news';
 import { SoundSwitch } from '../components/soundSwitch';
 import { StatsPanel } from '../components/statsPanel';
 import { TodayDuel } from '../components/todayDuel';
+import { drawnToday, myDuels } from '../solo/api';
+import { wordAfter, wordOfTheDay } from '../solo/words';
 import { mountSplitScene } from '../home/splitScene';
 import '../home/home.css';
 
@@ -65,6 +67,8 @@ export default function Home(): JSX.Element {
     const track = useRef<HTMLDivElement>(null);
     const scene = useRef<ReturnType<typeof mountSplitScene> | null>(null);
     const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? '');
+    const [returning] = useState(() => myDuels().length > 0);
+    const [nextSolo] = useState(() => drawnToday() ? wordAfter(wordOfTheDay().slug) : null);
     const [known] = useState(() => isValidName(cleanName(name)));
     const [opening] = useState(() => !sessionStorage.getItem(OPENED_KEY) && !matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -100,14 +104,14 @@ export default function Home(): JSX.Element {
     const form = { name, onName: changeName, onPlay: play };
 
     return (
-        <main className={`split-home${opening ? ' is-opening' : ''}`}>
+        <main className={`split-home${opening ? ' is-opening' : ''}${returning ? ' is-returning' : ''}`}>
             <div className="split-track" ref={track}>
                 <div className="split-stage">
                     <canvas role="img" aria-label="One bunny drawn by two artists: Nova’s half is neat, Pip’s half is angry and holds a sword." />
                     <Words side="left" /><Words side="right" />
                     <span className="page-brand"><Brand /></span>
                     <nav className="split-ui split-nav" aria-label="Rooms" data-scene="-1 99"><Link to="/create" aria-label="Create a private room"><span className="is-long">Private room</span><span className="is-short">Create</span></Link><Link to="/join" aria-label="Join a room with a code"><span className="is-long">Join a room</span><span className="is-short">Join</span></Link><SoundSwitch /></nav>
-                    <div className="split-ui split-start" data-scene="-1 .62"><HeroNews><p className="split-pitch">You and a rival get the same word. Sixty seconds. Then the votes come in.</p></HeroNews><PlayForm {...form} startOpen={known} /><Link className="btn btn-main split-solo" to="/solo">On your own? Duel a ghost</Link></div>
+                    <div className="split-ui split-start" data-scene="-1 .62"><HeroNews><p className="split-pitch">You and a rival get the same word. Sixty seconds. Then the votes come in.</p></HeroNews><PlayForm {...form} startOpen={known} /><Link className="btn btn-main split-solo" to={nextSolo ? `/solo/${nextSolo.slug}` : '/solo'}>{nextSolo ? `Duel a ghost: ${nextSolo.word}` : 'On your own? Duel a ghost'}</Link></div>
                     <div className="split-ui split-end" data-scene="5.5 99">
                         <h2>Beat that.</h2>
                         <PlayForm {...form} startOpen />
