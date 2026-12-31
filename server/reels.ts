@@ -44,6 +44,7 @@ export interface RoundCapture {
     votes: CaptureVote[];
     result: {
         winner: Side | 'tie';
+        /** Judges' votes, without the AI's. */
         leftVotes: number;
         rightVotes: number;
         leftScore: number | null;

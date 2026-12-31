@@ -559,8 +559,9 @@ function captureRound(roomId: string, room: RoomState) {
         votes: recorder.votes,
         result: {
             winner: result.winner,
-            leftVotes: result.leftVotes,
-            rightVotes: result.rightVotes,
+            // People only: the AI's verdict is in the scores below.
+            leftVotes: voteTally(room).leftVotes,
+            rightVotes: voteTally(room).rightVotes,
             leftScore: room.aiScores.left && !room.aiScores.left.error ? room.aiScores.left.score : null,
             rightScore: room.aiScores.right && !room.aiScores.right.error ? room.aiScores.right.score : null,
             leftReasoning: result.leftReasoning ?? null,
