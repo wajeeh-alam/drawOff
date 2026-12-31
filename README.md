@@ -40,6 +40,12 @@ There are no accounts. Each browser keeps a random key in local storage and the 
 
 `/duel.html` is the scroll page that explains a round. It is plain HTML in `public/`, outside the React app.
 
+## Reels
+
+Every finished round is saved for the reel studio: each stroke, undo, redo, and judge vote with its timing, the prompt, the names, and the votes and AI verdicts. Rounds where nobody drew are skipped, and only the newest 500 are kept (`REEL_CAPTURE_LIMIT`). Set `REEL_CAPTURE=off` to stop capturing.
+
+The studio in `studio/` runs on your own machine, not on the game server. It pulls rounds through `GET /api/reels/rounds`, which stays disabled until the server has a `REELS_TOKEN` of at least 16 characters. It replays each round as a 1080×1920 timelapse with the vote and the AI judge's verdict. Gemini ranks the review queue, and you preview music, approve, or reject each reel. See [studio/README.md](studio/README.md).
+
 ## Deployment
 
 drawOff deploys as one always-on Node service. The Express process serves the built Vite frontend, `/api/stats/*`, and Socket.IO from the same origin.
@@ -50,7 +56,7 @@ npm run build:all
 npm --prefix server start
 ```
 
-Use Node.js 24 or newer. Configure `GEMINI_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `CORS_ORIGIN` on the host. Optional variables are `SCORING_MODEL`, `DEBUG_SCORING`, `PORT`, and the round-duration overrides documented in `server/.env.example`.
+Use Node.js 24 or newer. Configure `GEMINI_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CORS_ORIGIN`, and (for the reel studio) `REELS_TOKEN` on the host. Optional variables are `SCORING_MODEL`, `DEBUG_SCORING`, `PORT`, and the round-duration overrides documented in `server/.env.example`.
 
 Run exactly one always-on server instance for now. Room, reconnect, and round state is held in memory; multiple instances need shared room storage plus a Socket.IO adapter, and sleeping instances drop active games.
 

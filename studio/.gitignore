@@ -1,0 +1,7 @@
+node_modules
+.env
+data/
+out/
+# Your music stays on your machine; only the folder is kept.
+music/*
+!music/README.md
