@@ -67,5 +67,11 @@ try {
   assert.equal((await call(`/${made.data.id}`, 'c')).status, 404);
   assert.notEqual((await call(`/opponent?word=rocket&ghost=${made.data.left.id}`, 'd')).data.name, 'Annie');
 
+  // Sending the same drawing again after a lost connection does not make a second duel.
+  const once = { id: 'ab'.repeat(16), slug: 'bear', name: 'Ann', strokes, opponentId: 'pip' };
+  assert.equal((await call('', '9', once)).status, 201);
+  assert.equal((await call('', '9', once)).data.id, once.id);
+  assert.equal((await call('/mine', '9')).data.duels.length, 1);
+
   console.log('PASS: ghost opponents, saved duels, validation, one vote each, reports, private keys');
 } finally { server.kill('SIGTERM'); }

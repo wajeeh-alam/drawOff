@@ -160,11 +160,15 @@ duelsRouter.post('/api/duels', limited(20, 60), async (req, res) => {
     const opponentId = typeof req.body?.opponentId === 'string' && ID_RE.test(req.body.opponentId) ? req.body.opponentId as string : '';
     const opponent = opponentId ? await loadDrawing(opponentId) : null;
     if (!entry || !name || !strokes || !opponent) return res.status(400).json({ ok: false, error: 'That drawing could not be saved.' });
-    const [id, drawingId, now] = [randomUUID(), randomUUID(), Date.now()];
+    const wanted = req.body?.id;
+    const [id, drawingId, now] = [typeof wanted === 'string' && /^[a-f0-9]{32}$/.test(wanted) ? wanted : randomUUID(), randomUUID(), Date.now()];
+    // A retry after a lost connection finds the duel the first attempt made.
+    const existing = await loadDuel(id, null);
+    if (existing) return res.json(existing);
     const ai = await askAi(entry.word, id, req.body?.images);
     await db.batch([
         { sql: `INSERT INTO solo_drawings (id, slug, name, player_key, strokes, created_at, ink, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, args: [drawingId, entry.slug, name, hashPlayerKey(req.get('x-player-key')), JSON.stringify(strokes), now, strokes.reduce((sum, stroke) => sum + stroke.points.length, 0), ai?.left ?? null] },
-        { sql: `INSERT INTO solo_duels (id, slug, left_id, right_id, ai, created_at) VALUES (?, ?, ?, ?, ?, ?)`, args: [id, entry.slug, drawingId, opponent.id, ai ? JSON.stringify(ai) : null, now] },
+        { sql: `INSERT OR IGNORE INTO solo_duels (id, slug, left_id, right_id, ai, created_at) VALUES (?, ?, ?, ?, ?, ?)`, args: [id, entry.slug, drawingId, opponent.id, ai ? JSON.stringify(ai) : null, now] },
         { sql: `DELETE FROM solo_duels WHERE created_at > 0 AND id NOT IN (SELECT id FROM solo_duels ORDER BY created_at DESC LIMIT ?)`, args: [KEEP_DUELS] },
         { sql: `DELETE FROM solo_drawings WHERE id NOT IN (SELECT left_id FROM solo_duels UNION SELECT right_id FROM solo_duels)`, args: [] },
     ], 'write');

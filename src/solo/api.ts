@@ -6,12 +6,12 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
         method: body === undefined ? 'GET' : 'POST',
         headers: { 'x-player-key': getPlayerKey() ?? '', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }).catch(() => { throw new Error(path === '' ? 'We lost the connection. Your drawing is safe here, so try again.' : 'We can’t reach the game right now. Try again in a moment.'); });
     if (!response.ok) throw Object.assign(new Error((await response.json().catch(() => null))?.error ?? 'That didn’t work. Try again.'), { status: response.status });
     return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
 export const findOpponent = (slug: string, ghost?: string | null) => call<GhostDrawing>(`/opponent?word=${slug}${ghost ? `&ghost=${encodeURIComponent(ghost)}` : ''}`);
-export const saveDuel = (body: { slug: string; name: string; strokes: TimedStroke[]; opponentId: string; images?: { left: string; right: string } }) => call<Duel>('', body);
+export const saveDuel = (body: { id: string; slug: string; name: string; strokes: TimedStroke[]; opponentId: string; images?: { left: string; right: string } }) => call<Duel>('', body);
 export const loadDuel = (id: string) => call<Duel>(`/${encodeURIComponent(id)}`);
 export const nextDuel = (skip: string[]) => call<Duel | null>(`/next?skip=${skip.slice(-60).join()}`);
 export const voteDuel = (id: string, side: 'left' | 'right') => call<{ leftVotes: number; rightVotes: number }>(`/${id}/vote`, { side });

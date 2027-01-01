@@ -14,7 +14,7 @@ export function HeroNews({ children }: { children: ReactNode }) {
     return (
         <div className="hero-news">
             {news && news.fights > 0 && <b>While you were away, your ghost {news.fights === 1 ? `${news.wins ? 'beat' : news.losses ? 'lost to' : 'tied with'} ${news.latest?.rival ?? 'a stranger'}` : `fought ${news.fights} duels: ${news.wins} won, ${news.losses} lost`}.</b>}
-            {news && news.fights > 0 && news.latest && !news.duel && <Link to={`/d/${news.latest.id}`}>See the duel</Link>}
+            {news && news.fights > 0 && news.latest && <Link to={`/d/${news.latest.id}`}>See how {news.latest.rival} did it</Link>}
             {news?.duel && <Link to={`/d/${news.duel.id}`}>{count(news.votes, 'new vote')} on your {news.duel.word}. See it</Link>}
             <span>{streak > 0 ? `Day ${done ? streak : streak + 1}. ` : ''}{words.length ? `${words.length > 2 ? `${words.length} words` : words.join(' and ')} done. Next up: ${next}.` : `Today’s word is ${next}.`}</span>
         </div>

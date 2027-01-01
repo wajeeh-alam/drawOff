@@ -64,7 +64,7 @@ export function DuelResult({ duel: first, fresh = false, unsigned = false, notic
                     {problem && <p className="is-error" role="alert">{problem}</p>}
                 </form>}
             <DuelBoards duel={duel} at={fresh ? Math.min(1, revealed / .55) : undefined} winner={winner} heading={side => <><h2>{duel[side].name}{side === 'left' && <small>You</small>}</h2>{over && votes > 0 && <b className="board-votes">{people[side]}<small>{people[side] === 1 ? 'vote' : 'votes'}</small></b>}</>}>
-                {side => ai && <div className="board-verdict"><p><ScoreCount value={ai[side]} at={(revealed - .55) / .35 > 0 ? (revealed - .55) / .35 : 0} /><span>AI score</span></p><p>{over && ((side === 'left' ? ai.leftReason : ai.rightReason) ?? '')}</p></div>}
+                {side => ai && <div className="board-verdict"><p><ScoreCount value={ai[side]} at={Math.max(0, (revealed - .55) / .45)} /><span>AI score</span></p><p>{over && ((side === 'left' ? ai.leftReason : ai.rightReason) ?? '')}</p></div>}
             </DuelBoards>
         </main>
     );

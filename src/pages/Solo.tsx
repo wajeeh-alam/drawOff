@@ -39,6 +39,8 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
     const [error, setError] = useState('');
     const [brush, setBrush] = useState<Brush>({ tool: 'brush', colour: '#1b1840', width: 10 });
     const [me] = useState(signature);
+    // Chosen here, so sending the same drawing twice still makes one duel.
+    const [duelId] = useState(() => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''));
     const [saved] = useState(() => unfinished(entry.slug));
     const [drawn, setDrawn] = useState(saved?.strokes.length ?? 0);
     const [hint, setHint] = useState('');
@@ -62,10 +64,10 @@ export function SoloRound({ slug, ghostId, notice, onLeave, onAgain }: RoundProp
         if (!ghost) return;
         setError(''); setPhase('sending');
         try {
-            const saved = await saveDuel({ slug: entry.slug, name: me.name, strokes: strokes.current, opponentId: ghost.id, images: { left: toBase64(strokes.current), right: toBase64(strokesOf(ghost, entry.slug)) } });
+            const saved = await saveDuel({ id: duelId, slug: entry.slug, name: me.name, strokes: strokes.current, opponentId: ghost.id, images: { left: toBase64(strokes.current), right: toBase64(strokesOf(ghost, entry.slug)) } });
             rememberDuel(saved.id, entry.slug); setDuel(saved); setPhase('result');
         } catch (problem) { setError(problem instanceof Error ? problem.message : 'Your drawing could not be sent.'); }
-    }, [entry.slug, ghost, me.name]);
+    }, [entry.slug, ghost, me.name, duelId]);
 
     const finish = useCallback(() => {
         if (sent.current) return;

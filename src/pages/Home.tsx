@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Brand } from '../components/brand';
 import { HeroNews } from '../components/heroNews';
 import { Leaderboard } from '../components/leaderboard';
+import { MoreDuels } from '../components/moreDuels';
 import { News } from '../components/news';
 import { RejoinRoom } from '../components/rejoinRoom';
 import { SoundSwitch } from '../components/soundSwitch';
@@ -123,7 +124,7 @@ export default function Home(): JSX.Element {
             </div>
             <TodayDuel />
             <div className="split-more">
-                <Leaderboard />
+                <div><Leaderboard /><MoreDuels /></div>
                 <div className="split-aside"><StatsPanel /><News /></div>
                 <footer><span>Nova, Pip and their votes are a sample round.</span><Link to="/d/house-bunny">See a finished duel</Link><a href="https://github.com/wajeeh-alam/drawOff">GitHub</a></footer>
             </div>

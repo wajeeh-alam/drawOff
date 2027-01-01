@@ -108,6 +108,8 @@ export default function Game() {
   const [host, setHost] = useState('');
   const [reactions, setReactions] = useState<Array<{ key: number; side: Side; word: number }>>([]);
   const reactionKey = useRef(0);
+  // News about a round means nothing to someone who only just walked in.
+  const sawRound = useRef(false);
   const [drawingOpen, setDrawingOpen] = useState(false);
   const [meanwhile, setMeanwhile] = useState<{ kind: 'solo'; slug: string; round: number } | { kind: 'judge' } | null>(null);
   const leaveDialog = useRef<HTMLDialogElement>(null);
@@ -171,20 +173,20 @@ export default function Game() {
       sessionStorage.removeItem('drawoff-room');
       setConnected(false); setJoinFailed(true); setError(roomError(data.code));
     });
-    client.on('round_cancelled', (data: { name?: string; reason?: string }) => { if (data.name) setNews(`${data.name} ${data.reason === 'artist_left' ? 'left' : 'lost connection'}, so that round doesn’t count.`); });
+    client.on('round_cancelled', (data: { name?: string; reason?: string }) => { if (data.name && sawRound.current) setNews(`${data.name} ${data.reason === 'artist_left' ? 'left' : 'lost connection'}, so that round doesn’t count.`); });
     client.on('reaction', (data: { side: Side; word: number }) => {
       const key = ++reactionKey.current;
       play('undo'); setReactions(old => [...old.slice(-5), { key, ...data }]);
       window.setTimeout(() => setReactions(old => old.filter(item => item.key !== key)), 1_800);
     });
-    client.on('member_left', (data: { name: string }) => setNews(`${data.name} left.`));
+    client.on('member_left', (data: { name: string }) => { if (sawRound.current) setNews(`${data.name} left.`); });
     client.on('voting_closing', (data: { endsAt: number }) => setStatus(old => old.phase === 'voting' ? { ...old, endsAt: data.endsAt } : old));
     client.on('round_start_error', (data: { code?: string }) => {
       const messages: Record<string, string> = { not_host: 'Only the host can start this round.', need_artists: 'Waiting for both artists to be connected.', need_judge: 'Waiting for at least one judge to join.', not_in_lobby: 'This round is already underway.' };
       setError(messages[data.code ?? ''] ?? 'The round could not start. Try again in a moment.');
     });
     client.on('round_status', (data: Status) => { active.current = null; previews.current = { left: null, right: null }; if (typeof data.roundNumber === 'number') setRoundNumber(data.roundNumber); setStatus(data); setVote(data.vote ?? null); paintAll(); });
-    client.on('round_started', (data: { startsAt?: number; endsAt: number; prompt: string; roundNumber?: number; scores?: ScoreEntry[] }) => { setForfeit(null); setNews(''); setMeanwhile(null); active.current = null; previews.current = { left: null, right: null }; if (typeof data.roundNumber === 'number') setRoundNumber(data.roundNumber); setStatus(old => ({ ...old, phase: 'drawing', startsAt: data.startsAt, endsAt: data.endsAt, prompt: data.prompt, result: null, roundNumber: data.roundNumber ?? old.roundNumber, scores: data.scores ?? old.scores })); setVote(null); setVoteStatus(old => ({ ...old, votesCast: 0, connectedVotes: typeof old.connectedVotes === 'number' ? 0 : undefined, leftVotes: 0, rightVotes: 0 })); paintAll(); });
+    client.on('round_started', (data: { startsAt?: number; endsAt: number; prompt: string; roundNumber?: number; scores?: ScoreEntry[] }) => { sawRound.current = true; setForfeit(null); setNews(''); setMeanwhile(null); active.current = null; previews.current = { left: null, right: null }; if (typeof data.roundNumber === 'number') setRoundNumber(data.roundNumber); setStatus(old => ({ ...old, phase: 'drawing', startsAt: data.startsAt, endsAt: data.endsAt, prompt: data.prompt, result: null, roundNumber: data.roundNumber ?? old.roundNumber, scores: data.scores ?? old.scores })); setVote(null); setVoteStatus(old => ({ ...old, votesCast: 0, connectedVotes: typeof old.connectedVotes === 'number' ? 0 : undefined, leftVotes: 0, rightVotes: 0 })); paintAll(); });
     client.on('round_ended', (data: Result & { displayUntil: number }) => { active.current = null; previews.current = { left: null, right: null }; if (typeof data.roundNumber === 'number') setRoundNumber(data.roundNumber); setStatus(old => ({ ...old, phase: 'results', endsAt: data.displayUntil, result: data, roundNumber: data.roundNumber ?? old.roundNumber, scores: data.scores ?? old.scores })); paintAll(); });
     client.on('round_reset', (data: { roundNumber?: number; scores?: ScoreEntry[] } = {}) => { active.current = null; previews.current = { left: null, right: null }; if (typeof data.roundNumber === 'number') setRoundNumber(data.roundNumber); setStatus({ phase: 'lobby', endsAt: null, prompt: null, result: null, roundNumber: data.roundNumber ?? roundNumber, scores: data.scores }); setVote(null); setVoteStatus(old => ({ ...old, votesCast: 0, connectedVotes: typeof old.connectedVotes === 'number' ? 0 : undefined, leftVotes: 0, rightVotes: 0 })); paintAll(); });
     client.on('rating_update', (data: { roundNumber: number; forfeit: boolean; ratings: RatingChange[] }) => {
@@ -284,6 +286,11 @@ export default function Game() {
     heardVotes.current = now;
   }, [voteStatus.votesCast, status.phase]);
   const present = participants.filter(person => person.connected).length;
+  useEffect(() => {
+    if (!news) return;
+    const timer = window.setTimeout(() => setNews(''), 9_000);
+    return () => window.clearTimeout(timer);
+  }, [news]);
   const heardPresent = useRef(0);
   useEffect(() => {
     if (heardPresent.current > 0 && present !== heardPresent.current) play(present > heardPresent.current ? 'join' : 'leave');
@@ -462,7 +469,7 @@ export default function Game() {
       {role === 'judge' && status.phase === 'drawing' && drawingOpen && <div className="reactions" role="group" aria-label={`Tell ${nameFor(side)} what you think`}>{REACTIONS.map((word, index) => <button key={word} type="button" onClick={() => socket.current?.emit('react', { room: roomRef.current, side, word: index })}>{word}</button>)}</div>}
       {role === 'judge' && status.phase === 'voting' && <button className="btn btn-vote" disabled={!connected || seconds === 0} aria-pressed={vote === side} onClick={() => castVote(side)}>{vote === side ? 'Your pick' : `Vote for ${nameFor(side)}`}</button>}
       {status.phase === 'results' && (aiReasoningFor(side) || status.result?.rated) && <div className="board-verdict">
-        {aiReasoningFor(side) && <><p><ScoreCount value={aiScoreFor(side) ?? 0} at={Math.max(0, (revealed - .72) / .2)} /><span>AI score</span></p><p>{over && aiReasoningFor(side)}</p></>}
+        {aiReasoningFor(side) && <><p><ScoreCount value={aiScoreFor(side) ?? 0} at={Math.max(0, (revealed - .72) / .28)} /><span>AI score</span></p><p>{over && aiReasoningFor(side)}</p></>}
         {status.result?.rated && over && <p className="rating-change">{(change => change ? <>Rating {change.before} → <strong>{change.rating}</strong></> : 'Updating rating…')(ratingFor(side))}</p>}
       </div>}
     </article>)}</section>
