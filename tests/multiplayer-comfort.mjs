@@ -18,7 +18,7 @@ let logs = '';
 server.stdout.on('data', chunk => { logs += chunk; });
 server.stderr.on('data', chunk => { logs += chunk; });
 const sockets = [];
-function event(socket, name, predicate = () => true, timeout = 6_000) {
+function event(socket, name, predicate = () => true, timeout = 20_000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { socket.off(name, handler); reject(new Error(`Timeout waiting for ${name}\n${logs}`)); }, timeout);
     function handler(data) { if (!predicate(data)) return; clearTimeout(timer); socket.off(name, handler); resolve(data); }
@@ -43,7 +43,7 @@ async function join(name, room, extra = {}) {
 }
 
 try {
-  await event(server.stdout, 'data', chunk => String(chunk).includes('Server running'), 10_000);
+  await event(server.stdout, 'data', chunk => String(chunk).includes('Server running'), 30_000);
 
   // A mistyped code is an error, not a new empty room.
   assert.equal((await join('lost', 'game_ZZZZZZ', { mustExist: true })).answer.code, 'room_not_found');

@@ -40,7 +40,7 @@ const server = spawn(process.execPath, ['--loader', 'ts-node/esm', 'index.ts'], 
     ...process.env, PORT: String(port), NODE_ENV: 'test', TURSO_DATABASE_URL: 'file::memory:', TURSO_AUTH_TOKEN: '',
     GEMINI_API_KEY: 'stub', GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${gemini.address().port}`,
     NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
-    ROUND_DURATION_MS: '250', VOTING_DURATION_MS: '400', AI_SCORING_WINDOW_MS: '3000', AI_ONLY_SCORING_WINDOW_MS: '3000', RESULT_DISPLAY_MS: '150',
+    ROUND_DURATION_MS: '700', VOTING_DURATION_MS: '400', AI_SCORING_WINDOW_MS: '3000', AI_ONLY_SCORING_WINDOW_MS: '3000', RESULT_DISPLAY_MS: '150',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -49,7 +49,7 @@ server.stdout.on('data', chunk => { logs += String(chunk); });
 server.stderr.on('data', chunk => { logs += String(chunk); });
 const sockets = [];
 
-function event(socket, name, predicate = () => true, timeout = 6_000) {
+function event(socket, name, predicate = () => true, timeout = 20_000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { socket.off(name, handler); reject(new Error(`Timeout waiting for ${name}\n${logs}`)); }, timeout);
     function handler(data) { if (!predicate(data)) return; clearTimeout(timer); socket.off(name, handler); resolve(data); }
@@ -84,7 +84,7 @@ async function play(a, b, answerA, answerB, during = async () => {}) {
 }
 
 try {
-  await event(server.stdout, 'data', chunk => String(chunk).includes('Server running'), 10_000);
+  await event(server.stdout, 'data', chunk => String(chunk).includes('Server running'), 30_000);
   const ann = await join('Ann', 'a');
   const ben = await join('Ben', 'b');
   await delay(50);

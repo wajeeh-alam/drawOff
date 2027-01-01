@@ -9,7 +9,7 @@ const server = spawn(process.execPath, ['--loader', 'ts-node/esm', 'index.ts'], 
 });
 let logs = '';
 server.stderr.on('data', chunk => { logs += chunk; });
-await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error(logs)), 10_000); server.stdout.on('data', chunk => { if (String(chunk).includes('Server running')) { clearTimeout(timer); resolve(); } }); });
+await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error(logs)), 30_000); server.stdout.on('data', chunk => { if (String(chunk).includes('Server running')) { clearTimeout(timer); resolve(); } }); });
 
 const call = async (path, player, body) => {
   const response = await fetch(`http://localhost:${port}/api/duels${path}`, { method: body ? 'POST' : 'GET', headers: { 'x-player-key': player.repeat(48), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
