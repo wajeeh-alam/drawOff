@@ -3,56 +3,10 @@
  * own 1000 x 750 canvas. Each stroke knows which part of the round it was
  * drawn in, so a drawing can be shown at any second.
  */
-type Point = [x: number, y: number, penLifted?: boolean];
-interface Stroke { colour: string; width: number; points: Point[]; length: number; from: number; to: number; path?: Path2D }
+import { D, F, O, S, timed, type Stroke } from './strokes';
 
-const ruler = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-const stroke = (colour: string, width: number, points: Point[], length: number): Stroke => ({ colour, width, points, length, from: 0, to: 1 });
 
-/** A line along an SVG path. */
-const S = (colour: string, width: number, d: string): Stroke => {
-    ruler.setAttribute('d', d);
-    const length = ruler.getTotalLength();
-    const steps = Math.max(2, Math.ceil(length / 7));
-    const points: Point[] = [];
-    for (let i = 0; i <= steps; i++) {
-        const { x, y } = ruler.getPointAtLength(length * i / steps);
-        const previous = points.at(-1);
-        points.push([x, y, !!previous && Math.hypot(x - previous[0], y - previous[1]) > 12]);
-    }
-    return stroke(colour, width, points, length);
-};
-
-/** A hand-drawn ellipse outline that overlaps slightly where it closes. */
-const O = (colour: string, width: number, x: number, y: number, rx: number, ry: number, turn = 0, wobble = 0): Stroke => {
-    const points: Point[] = [];
-    for (let i = 0; i <= 67; i++) {
-        const angle = i / 64 * Math.PI * 2 - 1.7;
-        const size = 1 + wobble * Math.sin(angle * 3 + x) + i * .0004;
-        const u = Math.cos(angle) * rx * size;
-        const v = Math.sin(angle) * ry * size;
-        points.push([x + u * Math.cos(turn) - v * Math.sin(turn), y + u * Math.sin(turn) + v * Math.cos(turn)]);
-    }
-    return stroke(colour, width, points, 3.2 * (rx + ry));
-};
-
-/** An ellipse filled the way people fill: one fat brush going back and forth. */
-const F = (colour: string, width: number, x: number, y: number, rx: number, ry: number, turn = 0, gap = .62): Stroke => {
-    const points: Point[] = [];
-    const w = rx - width / 2;
-    const h = ry - width / 2;
-    let side = 1;
-    for (let v = -h; v <= h; v += width * gap) {
-        const reach = w * Math.sqrt(Math.max(0, 1 - (v / h) ** 2));
-        for (const u of [-side * reach, side * reach]) points.push([x + u * Math.cos(turn) - v * Math.sin(turn), y + u * Math.sin(turn) + v * Math.cos(turn)]);
-        side = -side;
-    }
-    return stroke(colour, width, points, points.length * 84);
-};
-
-const D = (colour: string, width: number, x: number, y: number): Stroke => stroke(colour, width, [[x, y], [x + .5, y]], 30);
-
-const tan = '#d8a06a', dk = '#3a2350', pk = '#f39ab4', or = '#f0762b', gr = '#3f9d5a', id = '#4338ca', rz = '#b5164a';
+export const tan = '#d8a06a', dk = '#3a2350', pk = '#f39ab4', or = '#f0762b', gr = '#3f9d5a', id = '#4338ca', rz = '#b5164a';
 
 export const nova: Stroke[] = [F(tan,34,432,160,46,128,-.12),
   F(tan,34,560,158,46,128,.14),
@@ -107,16 +61,8 @@ export const pip: Stroke[] = [S(id,14,'M420 268C330 190 300 60 352 40C420 30 450
   S(or,15,'M142 262Q74 236 74 296Q76 350 142 334L142 302L112 302M168 340L168 250Q226 250 220 280Q214 300 170 298L226 340M250 340L250 250Q308 250 302 280Q296 300 252 298L308 340'),
   S('#141232',6,'M340 392L250 372M344 412L254 424M668 388L756 370')];
 
-for (const drawing of [nova, pip]) {
-    const effort = (item: Stroke) => Math.sqrt(item.length) + 3;
-    const total = drawing.reduce((sum, item) => sum + effort(item), 0);
-    let time = 0;
-    for (const item of drawing) {
-        item.from = time / total;
-        time += effort(item);
-        item.to = time / total;
-    }
-}
+timed(nova);
+timed(pip);
 
 /** Only the faces, for the close-up. Sun, grass and trail arrive with the full drawing. */
 export const novaFace = nova.slice(0, -3);
@@ -124,24 +70,3 @@ export const novaFace = nova.slice(0, -3);
 export const novaSun = nova.slice(-2);
 export const novaGround = nova.slice(0, -2);
 export const pipFace = pip.slice(0, 14);
-
-/** Paints a drawing as it looked after `progress` (0 to 1) of the round. */
-export function paintDrawing(context: CanvasRenderingContext2D, drawing: Stroke[], progress: number) {
-    context.lineCap = context.lineJoin = 'round';
-    for (const item of drawing) {
-        const part = Math.min(1, (progress - item.from) / (item.to - item.from));
-        if (part <= 0) return;
-        context.strokeStyle = item.colour;
-        context.lineWidth = item.width;
-        const line = part >= 1 && item.path ? item.path : new Path2D();
-        if (line !== item.path) {
-            const count = part >= 1 ? item.points.length : Math.max(2, Math.ceil(item.points.length * part));
-            for (let i = 0; i < count; i++) {
-                const [x, y, lifted] = item.points[i];
-                if (i === 0 || lifted) line.moveTo(x, y); else line.lineTo(x, y);
-            }
-            if (part >= 1) item.path = line;
-        }
-        context.stroke(line);
-    }
-}

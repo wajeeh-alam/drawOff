@@ -1,9 +1,9 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { SplitPage } from '../components/splitPage';
+import { newRoomId } from '../utils/roomCode';
 
 const NAME_KEY = 'drawoff-display-name';
-const makeRoomId = () => `game_${crypto.getRandomValues(new Uint32Array(1))[0].toString(36).toUpperCase().slice(0, 7)}`;
 
 export default function CreateLobby() {
     const navigate = useNavigate(); const nameId = useId();
@@ -12,7 +12,7 @@ export default function CreateLobby() {
     useEffect(() => { document.title = 'Create a room · drawOff'; }, []);
     const createRoom = (event: FormEvent) => { event.preventDefault(); const name = displayName.trim().replace(/\s+/g, ' ');
         if (name.length < 2 || name.length > 24) return setError('Choose a display name between 2 and 24 characters.');
-        localStorage.setItem(NAME_KEY, name); sessionStorage.removeItem('drawoff-room'); navigate(`/game/${makeRoomId()}`); };
+        localStorage.setItem(NAME_KEY, name); sessionStorage.removeItem('drawoff-room'); navigate(`/game/${newRoomId()}`, { state: { create: true } }); };
     return <SplitPage artist="left">
         <h1>Create a private room.</h1>
         <p className="lede">You’ll be the host. Share the invite, then start when your artists are in.</p>

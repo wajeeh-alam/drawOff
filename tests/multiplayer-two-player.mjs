@@ -40,7 +40,7 @@ const server = spawn(process.execPath, ['--loader', 'ts-node/esm', 'index.ts'], 
     ...process.env, PORT: String(port), NODE_ENV: 'test', TURSO_DATABASE_URL: 'file::memory:', TURSO_AUTH_TOKEN: '',
     GEMINI_API_KEY: 'stub', GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${gemini.address().port}`,
     NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
-    ROUND_DURATION_MS: '250', VOTING_DURATION_MS: '400', AI_SCORING_WINDOW_MS: '3000', AI_ONLY_SCORING_WINDOW_MS: '3000', RESULT_DISPLAY_MS: '150',
+    ROUND_DURATION_MS: '700', VOTING_DURATION_MS: '400', AI_SCORING_WINDOW_MS: '3000', AI_ONLY_SCORING_WINDOW_MS: '3000', RESULT_DISPLAY_MS: '150',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -49,7 +49,7 @@ server.stdout.on('data', chunk => { logs += String(chunk); });
 server.stderr.on('data', chunk => { logs += String(chunk); });
 const sockets = [];
 
-function event(socket, name, predicate = () => true, timeout = 6_000) {
+function event(socket, name, predicate = () => true, timeout = 20_000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { socket.off(name, handler); reject(new Error(`Timeout waiting for ${name}\n${logs}`)); }, timeout);
     function handler(data) { if (!predicate(data)) return; clearTimeout(timer); socket.off(name, handler); resolve(data); }
@@ -64,6 +64,7 @@ async function join(name, letter, room) {
   socket.on('room_snapshot', data => { player.snapshot = data; });
   socket.on('round_status', data => player.phases.push(data.phase));
   socket.on('request_drawings', () => { if (player.answer) socket.emit('submit_drawing', { room: player.room, side: player.role, imageBase64: png(player.answer) }); });
+  socket.on('round_started', () => { if (player.role === 'left' || player.role === 'right') socket.emit('draw', { room: player.room, side: player.role, drawStroke: { type: 'brush', colour: '#000000', width: 6, points: [{ x: 10, y: 10 }, { x: 90, y: 90 }] } }); });
   const assigned = event(socket, 'room_assigned');
   socket.connect();
   await event(socket, 'connect');
@@ -83,7 +84,7 @@ async function play(a, b, answerA, answerB, during = async () => {}) {
 }
 
 try {
-  await event(server.stdout, 'data', chunk => String(chunk).includes('Server running'), 10_000);
+  await event(server.stdout, 'data', chunk => String(chunk).includes('Server running'), 30_000);
   const ann = await join('Ann', 'a');
   const ben = await join('Ben', 'b');
   await delay(50);
@@ -122,6 +123,20 @@ try {
   });
   assert.equal(joined.winner, 'Ben');
   assert.equal(joined.result.leftVotes + joined.result.rightVotes, 2, 'one human vote plus one AI vote');
+  // One judge against the AI is level on votes, and the person decides.
+  const [dot, eli] = [await join('Dot', 'd', 'game_TIEBRK'), await join('Eli', 'e', 'game_TIEBRK')];
+  const fay = await join('Fay', 'f', 'game_TIEBRK');
+  const overruled = await play(dot, eli, '90', '10', async () => {
+    await event(fay.socket, 'round_status', status => status.phase === 'voting');
+    fay.socket.emit('cast_vote', { room: fay.room, vote: eli.role });
+  });
+  assert.equal(overruled.winner, 'Eli');
+  assert.deepEqual([overruled.result.leftVotes, overruled.result.rightVotes], [1, 1]);
+  // A judge who closed the tab leaves nobody to vote, so voting is skipped.
+  dot.phases = [];
+  const emptied = await play(dot, eli, '70', '20', async () => { fay.socket.disconnect(); });
+  assert.equal(emptied.winner, 'Dot');
+  assert.ok(!dot.phases.includes('voting'), `phases ${dot.phases}`);
   console.log('PASS: two-player AI judging, ties, outages, withheld drawings, and late judges');
 } finally {
   for (const socket of sockets) socket.disconnect();

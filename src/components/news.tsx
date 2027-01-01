@@ -2,6 +2,16 @@ import { useState } from 'react';
 
 const NEWS_UPDATES = [
     {
+        date: "Dec 31",
+        title: "Ghost Duels + Sound",
+        text: "Nobody online? Draw today's word against someone's recorded drawing, then send the link so friends can vote or take you on. Also the game finally has sound!"
+    },
+    {
+        date: "Dec 31",
+        title: "New Look + Safer Rounds",
+        text: "New home page and a colour palette. Refreshing mid round keeps your seat now, and wrong room codes actually tell you they're wrong"
+    },
+    {
         date: "Dec 27",
         title: "Ranked + Leaderboard (v1.1.0!)",
         text: "Public matches have Elo ratings now! Everyone starts at 1000, play 3 rated rounds to get on the leaderboard. Private rooms don't count, so go crazy :D"

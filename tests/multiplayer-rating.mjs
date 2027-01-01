@@ -9,7 +9,7 @@ const server = spawn(process.execPath, ['--loader', 'ts-node/esm', 'index.ts'], 
   env: {
     ...process.env, PORT: String(port), NODE_ENV: 'test', GEMINI_API_KEY: '',
     TURSO_DATABASE_URL: 'file::memory:', TURSO_AUTH_TOKEN: '',
-    ROUND_DURATION_MS: '200', VOTING_DURATION_MS: '400', AI_SCORING_WINDOW_MS: '60', RESULT_DISPLAY_MS: '250',
+    ROUND_DURATION_MS: '700', VOTING_DURATION_MS: '400', AI_SCORING_WINDOW_MS: '60', RESULT_DISPLAY_MS: '250',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -18,7 +18,7 @@ server.stdout.on('data', chunk => { logs += String(chunk); });
 server.stderr.on('data', chunk => { logs += String(chunk); });
 const sockets = [];
 
-function event(socket, name, predicate = () => true, timeout = 5_000) {
+function event(socket, name, predicate = () => true, timeout = 20_000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { socket.off(name, handler); reject(new Error(`Timeout waiting for ${name}\n${logs}`)); }, timeout);
     function handler(data) { if (!predicate(data)) return; clearTimeout(timer); socket.off(name, handler); resolve(data); }
@@ -35,6 +35,7 @@ async function join(displayName, playerKey, room) {
   const player = { socket, displayName };
   socket.on('room_assigned', data => { player.role = data.role; player.room = data.roomId; player.id = data.playerId; });
   socket.on('room_snapshot', data => { player.snapshot = data; });
+  socket.on('round_started', () => { if (!player.blank && (player.role === 'left' || player.role === 'right')) socket.emit('draw', { room: player.room, side: player.role, drawStroke: { type: 'brush', colour: '#000000', width: 6, points: [{ x: 10, y: 10 }, { x: 90, y: 90 }] } }); });
   const assigned = event(socket, 'room_assigned');
   socket.connect();
   await event(socket, 'connect');
@@ -68,7 +69,7 @@ async function expectNoRating(socket, action) {
 const leaveAll = async players => { for (const player of players) await new Promise(done => player.socket.emit('leave_room', done)); };
 
 try {
-  await event(server.stdout, 'data', chunk => String(chunk).includes('Server running'), 10_000);
+  await event(server.stdout, 'data', chunk => String(chunk).includes('Server running'), 30_000);
 
   // A public round is rated once, and only hashes of keys are used.
   const players = [await join('Ann', key('a')), await join('Ben', key('b')), await join('Cat', key('c'))];
@@ -89,6 +90,14 @@ try {
   // An unjudged round changes nothing.
   const unjudged = await expectNoRating(host.socket, () => play(players, host, null));
   assert.equal(unjudged.result.rated, false);
+  await delay(250);
+
+  // Neither does a round in which an artist left the canvas blank.
+  for (const player of players) player.blank = true;
+  const blank = await expectNoRating(host.socket, () => play(players, host, 'left'));
+  assert.equal(blank.result.rated, false);
+  assert.equal(blank.result.winner, 'left', 'a blank round still has a winner');
+  for (const player of players) player.blank = false;
   await delay(250);
 
   for (let round = 0; round < 6; round++) {

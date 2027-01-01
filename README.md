@@ -1,6 +1,6 @@
 # drawOff
 
-A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. Results show for eight seconds before another round can start. A host starts once both artists are connected. With `GEMINI_API_KEY` set, two players are enough: the AI judges alone and the voting phase is skipped. Without it, at least one human judge is needed.
+A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. The AI is one vote; if that only makes it a tie, the judges' choice stands. It decides when judges are split or nobody votes. Results show for 16 seconds, or until the host starts the next round. A host starts once both artists are connected. With `GEMINI_API_KEY` set, two players are enough: the AI judges alone and the voting phase is skipped. Without it, at least one human judge is needed.
 
 ## Run locally
 
@@ -24,9 +24,23 @@ If a Gemini request fails, the AI abstains instead of scoring that drawing 0. A 
 
 Use a mouse, pen, or finger. Brush, eraser, colour, width, undo, and redo are available in the toolbar; right-click also erases. Each completed stroke is sent to the server. Both canvases use a 1000 × 750 coordinate space and a fixed 4:3 aspect ratio, independent of screen size or pixel density. Mobile layouts place your canvas first.
 
-Refresh or reconnect within 60 seconds to recover your seat, phase, prompt, deadline, vote, and results. An artist who disconnects mid-round cancels that round for everyone, so its drawings are cleared. Identity and the last room are stored per browser tab. Choosing **Find a match** deliberately starts a fresh matchmaking attempt; refreshing an existing room URL retains its reconnect path. Choosing Home or Cancel intentionally leaves the room immediately. Drawing is disabled while disconnected, and unfinished strokes are discarded. After the grace period the seat can be reused. Rooms are in memory and are lost when the server restarts; run one server instance for this milestone.
+Refresh or reconnect within 60 seconds to recover your seat, phase, prompt, deadline, vote, and results. An artist who drops out mid-round keeps their seat and drawing for 20 seconds (`ARTIST_HOLD_MS`); after that the round is cancelled for everyone. Leaving on purpose cancels it at once, after a warning. Identity and the last room are stored per browser tab. Choosing **Find a match** deliberately starts a fresh matchmaking attempt; refreshing an existing room URL retains its reconnect path. Choosing Home or Cancel intentionally leaves the room immediately. Drawing is disabled while disconnected, and unfinished strokes are discarded. After the grace period the seat can be reused. Rooms are in memory and are lost when the server restarts; run one server instance for this milestone.
 
 While artists draw, peers receive throttled, bounded delta previews. Previews are not saved as drawing history; the completed stroke remains the authoritative canvas state.
+
+## Ghost duels
+
+`/solo` is a round for one person: today's word, 60 seconds, and a recorded opponent drawing next to you stroke by stroke. The finished pair is a duel with its own link (`/d/<id>`). Whoever opens it can vote, or draw against that recording. `/judge` deals out duels one after another.
+
+- Opponents are recent drawings of the same word by other visitors, or the house artists Nova and Pip, who have drawn every word in `src/solo/words.ts` (`src/solo/house.ts`).
+- With `GEMINI_API_KEY` set, the AI scores both drawings at once. That costs two model calls per duel, capped at `SOLO_AI_DAILY_LIMIT` duels a day (default 500). Without it, people's votes decide.
+- Drawings are public and unmoderated. Two reports from different visitors hide one everywhere; set `hidden = 1` in `solo_drawings` to remove one by hand. The newest 2,000 duels are kept.
+- Players without a name get one ("Bold Ferret") and can sign properly on the result. A returning visitor sees new votes, and how often their ghost was fought and won while they were away.
+- Ghost duels never change ratings.
+
+## Sound
+
+All music and effects are synthesised in `src/utils/sound.ts`, so there are no audio files. Nothing plays before the first click or key press, and the speaker button is remembered.
 
 ## Ratings
 
@@ -34,8 +48,9 @@ Public matchmaking rounds are rated with Elo. Private rooms never are.
 
 - Everyone starts at 1000. K is 40 for the first 10 rated rounds, then 24. Ratings cannot fall below 100.
 - **Find a match** prefers rooms whose average rating is within 200 points, fullest first, and falls back to any open room.
-- Leaving while drawing cancels the round without a rating. Leaving once voting opens is a loss, because the live tally already shows who is behind.
-- Rounds with no votes and no AI verdict, and rounds where both artists share a browser, are not rated.
+- Leaving while drawing ends the round without a rating. If the other artist has drawn something, they are shown the result as its winner. Leaving once voting opens is a loss, because the live tally already shows who is behind.
+- Rounds with no votes and no AI verdict, rounds where an artist left the canvas blank, and rounds where both artists share a browser are not rated.
+- Public rooms start by themselves 10 seconds after they are ready (`AUTO_START_MS`), unless an artist drew nothing last time.
 - The leaderboard (`GET /api/leaderboard`) lists the top 10 players with at least three rated rounds.
 
 There are no accounts. Each browser keeps a random key in local storage and the server stores only its SHA-256 hash, so clearing site data starts a new rating. That also means a determined player can reset or farm a rating; real accounts are needed before ratings carry any stakes.

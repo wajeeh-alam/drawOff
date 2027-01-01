@@ -15,6 +15,7 @@ import { logSecurityEvent } from './logger.js';
 import { pickRoom, START_RATING, type Outcome } from './elo.js';
 import { getLeaderboard, getRating, hashPlayerKey, recordMatch, type RatedArtist, type RatingChange } from './rating.js';
 import { aiJudgeAvailable, scoreDrawing, validateImage, type ScoreResult } from './scoring.js';
+import { duelsRouter, initDuelsDb } from './duels.js';
 import { RoundRecorder, captureEnabled, initReelsDb, listCaptures, reelsTokenMatches, saveCapture } from './reels.js';
 import {
     SocketRateLimiter,
@@ -53,7 +54,9 @@ app.use(
 );
 
 // Cap request body size to blunt memory-exhaustion / payload-flood attacks.
-app.use(express.json({ limit: '16kb' }));
+// Mounted after the rate limiter below; it parses its own, larger bodies.
+const siteJson = express.json({ limit: '16kb' });
+app.use((req, res, next) => req.path.startsWith('/api/duels') ? next() : siteJson(req, res, next));
 
 // Global HTTP rate limiter applied to every API route.
 const apiLimiter = rateLimit({
@@ -72,6 +75,7 @@ const apiLimiter = rateLimit({
     },
 });
 app.use('/api', apiLimiter);
+app.use(duelsRouter);
 
 const server = createServer(app);
 const io = new Server(server, {
@@ -90,6 +94,8 @@ const socketLimiter = new SocketRateLimiter({
     join_room: { ratePerSec: 2, burst: 5 },
     find_match: { ratePerSec: 2, burst: 5 },
     start_round: { ratePerSec: 1, burst: 3 },
+    artist_done: { ratePerSec: 2, burst: 5 },
+    react: { ratePerSec: 3, burst: 6 },
     cast_vote: { ratePerSec: 5, burst: 10 },
     draw: { ratePerSec: 120, burst: 240 },
     submit_drawing: { ratePerSec: 2, burst: 4 },
@@ -121,7 +127,7 @@ function durationFromEnv(name: string, fallback: number): number {
     return Number.isFinite(raw) && raw > 0 && raw <= 24 * 60 * 60_000 ? raw : fallback;
 }
 const ROUND_DURATION_MS = durationFromEnv('ROUND_DURATION_MS', process.env.NODE_ENV === 'test' ? 1500 : 60_000);
-const RESULT_DISPLAY_MS = durationFromEnv('RESULT_DISPLAY_MS', process.env.NODE_ENV === 'test' ? 500 : 8_000);
+const RESULT_DISPLAY_MS = durationFromEnv('RESULT_DISPLAY_MS', process.env.NODE_ENV === 'test' ? 500 : 16_000);
 const AI_SCORING_WINDOW_MS = durationFromEnv('AI_SCORING_WINDOW_MS', process.env.NODE_ENV === 'test' ? 100 : 10_000);
 const AI_VOTER_KEY = '__ai__:system';
 type RoomRole = 'left' | 'right' | 'judge';
@@ -141,6 +147,14 @@ const PROMPTS = [
 const AI_ONLY_SCORING_WINDOW_MS = durationFromEnv('AI_ONLY_SCORING_WINDOW_MS', 24_000);
 const VOTING_DURATION_MS = durationFromEnv('VOTING_DURATION_MS', process.env.NODE_ENV === 'test' ? 1000 : 15_000);
 const RECONNECT_MS = durationFromEnv('RECONNECT_MS', 60_000);
+/** The word is shown for this long before anyone can draw. */
+const COUNTDOWN_MS = durationFromEnv('COUNTDOWN_MS', process.env.NODE_ENV === 'test' ? 0 : 3_500);
+/** An artist who drops out mid-round has this long to return before the round is cancelled. */
+const ARTIST_HOLD_MS = durationFromEnv('ARTIST_HOLD_MS', process.env.NODE_ENV === 'test' ? 0 : 20_000);
+/** Once every judge has voted, they get this long to change their mind. */
+const VOTE_SETTLE_MS = durationFromEnv('VOTE_SETTLE_MS', process.env.NODE_ENV === 'test' ? 0 : 3_000);
+/** Public rooms start by themselves this long after they are ready. */
+const AUTO_START_MS = durationFromEnv('AUTO_START_MS', process.env.NODE_ENV === 'test' ? 0 : 10_000);
 const identities = new Map<string, string>();
 const reservations = new Map<string, ReturnType<typeof setTimeout>>();
 type Vote = 'left' | 'right';
@@ -153,6 +167,8 @@ interface RoomMember {
     joinedAt: number;
     /** Hashed player key. Never sent to clients. */
     ratingKey: string | null;
+    /** Playing a ghost duel while waiting. */
+    warmingUp?: boolean;
     /** Null until loaded, and always null in private rooms, which are unrated. */
     rating: number | null;
 }
@@ -173,6 +189,10 @@ interface RoomState {
         rated?: boolean;
         /** False when nobody voted and the AI could not compare the drawings. */
         judged?: boolean;
+        /** Set when the round ended because this artist walked out. */
+        leftBy?: string;
+        /** An artist never drew, so ratings stay put. */
+        blank?: boolean;
         ratings?: RatingChange[];
     } | null;
     /** Set while a round that can change ratings is in progress. */
@@ -191,6 +211,21 @@ interface RoomState {
     phase: RoundPhase;
     roundNumber: number;
     roundEndsAt: number | null;
+    /** Drawing opens here, after the countdown. */
+    roundStartsAt: number;
+    /** Set while a public room is about to start on its own. */
+    autoStartAt: number | null;
+    autoStartTimer: NodeJS.Timeout | undefined;
+    /** False after a round in which an artist never drew, so idle rooms stop. */
+    lively: boolean;
+    settling: boolean;
+    /** How long the last drawing phase really took. */
+    drewForMs: number;
+    /** Artists who have put their pens down early. */
+    done: Set<string>;
+    /** Artists who want the next round while the result is still showing. */
+    onward: Set<string>;
+    streak: { playerId: string; count: number } | null;
     votes: Map<string, Vote>;
     drawingSnapshots: Record<Vote, string | null>;
     aiScores: Record<Vote, ScoreResult | null>;
@@ -208,7 +243,7 @@ const socketRooms = new Map<string, string>();
 
 // Keep generated matchmaking codes short and easy to read aloud/type. Omit
 // characters that are commonly confused (0/O and 1/I) from the alphabet.
-const MATCH_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MATCH_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MATCH_CODE_LENGTH = 6;
 
 function nextMatchmakingRoomId(): string {
@@ -249,6 +284,15 @@ function createRoom(roomId: string | undefined = undefined, source: RoomSource =
         phase: 'lobby',
         roundNumber: 0,
         roundEndsAt: null,
+        roundStartsAt: 0,
+        autoStartAt: null,
+        autoStartTimer: undefined,
+        lively: true,
+        settling: false,
+        drewForMs: ROUND_DURATION_MS,
+        done: new Set(),
+        onward: new Set(),
+        streak: null,
         votes: new Map(),
         drawingSnapshots: { left: null, right: null },
         aiScores: { left: null, right: null },
@@ -430,6 +474,11 @@ function clearRoundTimers(room: RoomState) {
     if (room.endTimer) clearTimeout(room.endTimer);
     if (room.tickTimer) clearInterval(room.tickTimer);
     if (room.scoringTimer) clearTimeout(room.scoringTimer);
+    clearTimeout(room.autoStartTimer);
+    room.autoStartAt = null;
+    room.settling = false;
+    room.done.clear();
+    room.onward.clear();
     room.endTimer = undefined;
     room.tickTimer = undefined;
     room.scoringTimer = undefined;
@@ -450,6 +499,7 @@ function roomSnapshot(roomId: string, room: RoomState) {
         role: member.role,
         score: member.score,
         rating: member.rating,
+        warmingUp: member.warmingUp === true,
         connected: connected(id),
         isHost: room.hostId === id,
     }));
@@ -464,11 +514,34 @@ function roomSnapshot(roomId: string, room: RoomState) {
         hostId: room.hostId,
         roundNumber: room.roundNumber,
         scores: scoreSnapshot(room),
+        autoStartAt: room.autoStartAt,
+        streak: room.streak,
+        done: [...room.done],
+        onward: [...room.onward],
         participants,
     };
 }
 
+/** True when a round could start right now. */
+function readyToStart(room: RoomState): boolean {
+    return room.phase === 'lobby' && connectedRoleCount(room, 'left') === 1 && connectedRoleCount(room, 'right') === 1
+        && (eligibleVoters(room) > 0 || aiJudgeAvailable);
+}
+
+/** Strangers should not have to wait for a host who is not looking. */
+function planAutoStart(roomId: string, room: RoomState) {
+    const wanted = AUTO_START_MS > 0 && room.visibility === 'public' && room.lively && readyToStart(room);
+    if (wanted === (room.autoStartAt !== null)) return;
+    clearTimeout(room.autoStartTimer);
+    room.autoStartAt = wanted ? Date.now() + AUTO_START_MS : null;
+    if (wanted) room.autoStartTimer = setTimeout(() => {
+        room.autoStartAt = null;
+        if (rooms.get(roomId) === room && readyToStart(room)) startRound(roomId, room);
+    }, AUTO_START_MS);
+}
+
 function emitLobbySnapshot(roomId: string, room: RoomState) {
+    planAutoStart(roomId, room);
     const snapshot = roomSnapshot(roomId, room);
     // lobby_state is a friendly alias for consumers that only care about seats.
     io.to(roomId).emit('room_snapshot', snapshot);
@@ -503,6 +576,7 @@ function emitVoteStatus(roomId: string, room: RoomState) {
 function emitRoundStatus(roomId: string, room: RoomState) {
     io.to(roomId).emit('round_status', {
         phase: room.phase,
+        startsAt: room.roundStartsAt,
         endsAt: room.roundEndsAt,
         hasStarted: room.hasStarted,
         prompt: room.prompt,
@@ -535,11 +609,6 @@ async function scoreSide(roomId: string, room: RoomState, side: Vote, imageBase6
     if (room.aiScores.left && room.aiScores.right) finishRound(roomId, room);
 }
 
-/** True when the AI is the only possible judge. An offline judge may still return. */
-function aiJudgesAlone(room: RoomState): boolean {
-    return aiJudgeAvailable && ![...room.members.values()].some((member) => member.role === 'judge');
-}
-
 /**
  * A missing drawing is worth 0, but a failed request says nothing about the
  * drawing. The AI abstains then, so an outage never costs a player the round.
@@ -552,7 +621,7 @@ function aiCanCompare(room: RoomState): boolean {
 
 function beginScoring(roomId: string, room: RoomState) {
     if ((room.phase !== 'voting' && room.phase !== 'drawing') || room.scoringActive) return;
-    const windowMs = aiJudgesAlone(room) ? AI_ONLY_SCORING_WINDOW_MS : AI_SCORING_WINDOW_MS;
+    const windowMs = aiJudgeAvailable && eligibleVoters(room) === 0 ? AI_ONLY_SCORING_WINDOW_MS : AI_SCORING_WINDOW_MS;
     clearRoundTimers(room);
     room.phase = 'scoring';
     room.scoringActive = true;
@@ -577,7 +646,7 @@ function captureRound(roomId: string, room: RoomState) {
         prompt: room.prompt,
         drawingMs: ROUND_DURATION_MS,
         votingMs: VOTING_DURATION_MS,
-        votingStartsAt: ROUND_DURATION_MS,
+        votingStartsAt: room.drewForMs,
         left: { name: result.leftArtist?.displayName ?? 'Left' },
         right: { name: result.rightArtist?.displayName ?? 'Right' },
         events: recorder.events,
@@ -616,16 +685,26 @@ function finishRound(roomId: string, room: RoomState) {
         if (vote === 'left') leftVotes += 1;
         else rightVotes += 1;
     }
-    const winner: Vote | 'tie' = leftVotes === rightVotes
-        ? aiPick
-        : leftVotes > rightVotes ? 'left' : 'right';
+    // The AI is one vote. If it only draws level with the judges, the judges win:
+    // otherwise a lone judge who disagrees with it could never decide anything.
+    const judges = voteTally(room);
+    const judgesPick: Vote | 'tie' = judges.leftVotes === judges.rightVotes ? 'tie' : judges.leftVotes > judges.rightVotes ? 'left' : 'right';
+    const winner: Vote | 'tie' = leftVotes !== rightVotes
+        ? leftVotes > rightVotes ? 'left' : 'right'
+        : judgesPick !== 'tie' ? judgesPick : aiPick;
     const leftArtist = [...room.members.values()].find((member) => member.role === 'left');
     const rightArtist = [...room.members.values()].find((member) => member.role === 'right');
     const winningArtist = winner === 'left' ? leftArtist : winner === 'right' ? rightArtist : undefined;
-    if (winningArtist) winningArtist.score += 1;
+    if (winningArtist) {
+        winningArtist.score += 1;
+        room.streak = { playerId: winningArtist.playerId, count: room.streak?.playerId === winningArtist.playerId ? room.streak.count + 1 : 1 };
+    }
     room.lastRoundArtists = [leftArtist?.playerId, rightArtist?.playerId].filter((playerId): playerId is string => Boolean(playerId));
     const displayUntil = Date.now() + RESULT_DISPLAY_MS;
     const judged = aiVerdict || room.votes.size > 0;
+    // A blank canvas is not a match: it can lose the round, but never move a rating.
+    const bothDrew = room.indexLeft >= 0 && room.indexRight >= 0;
+    room.lively = bothDrew;
     room.result = {
         winner, leftVotes, rightVotes, displayUntil,
         roundNumber: room.roundNumber,
@@ -638,7 +717,8 @@ function finishRound(roomId: string, room: RoomState) {
         rightReasoning: room.aiScores.right?.reasoning ?? null,
         aiError: describeAiError(room),
         judged,
-        rated: room.ratedRound !== null && judged,
+        rated: room.ratedRound !== null && judged && bothDrew,
+        blank: !bothDrew,
     };
     room.roundEndsAt = displayUntil;
     io.to(roomId).emit('round_ended', room.result);
@@ -654,30 +734,34 @@ function finishRound(roomId: string, room: RoomState) {
     // Keep standings canonical during the reveal without mutating roles.
     emitLobbySnapshot(roomId, room);
 
-    room.endTimer = setTimeout(() => {
-        if (rooms.get(roomId) !== room || room.phase !== 'results') return;
-        room.phase = 'lobby';
-        room.prompt = null;
-        room.result = null;
-        room.roundEndsAt = null;
-        room.votes.clear();
-        room.drawingSnapshots = { left: null, right: null };
-        room.aiScores = { left: null, right: null };
-        emitVoteStatus(roomId, room);
-        room.historyLeft = [];
-        room.historyRight = [];
-        room.indexLeft = -1;
-        room.indexRight = -1;
-        // Artists who left during results release their seats only when the
-        // reveal finishes, so the roster changes together with the lobby UI.
-        const changedMembers = new Set<string>(reconcileLobbyRoles(room));
-        for (const changed of rotateArtists(room)) changedMembers.add(changed);
-        emitRoleAssignments(roomId, room, changedMembers);
-        io.to(roomId).emit('round_reset', { phase: room.phase, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
-        emitRoomState(roomId, room);
-        emitRoundStatus(roomId, room);
-        emitLobbySnapshot(roomId, room);
-    }, RESULT_DISPLAY_MS);
+    room.endTimer = setTimeout(() => closeResults(roomId, room), RESULT_DISPLAY_MS);
+}
+
+/** Back to the lobby with new artists, when the reveal ends or the host moves on. */
+function closeResults(roomId: string, room: RoomState) {
+    if (rooms.get(roomId) !== room || room.phase !== 'results') return;
+    clearRoundTimers(room);
+    room.phase = 'lobby';
+    room.prompt = null;
+    room.result = null;
+    room.roundEndsAt = null;
+    room.votes.clear();
+    room.drawingSnapshots = { left: null, right: null };
+    room.aiScores = { left: null, right: null };
+    emitVoteStatus(roomId, room);
+    room.historyLeft = [];
+    room.historyRight = [];
+    room.indexLeft = -1;
+    room.indexRight = -1;
+    // Artists who left during results release their seats only when the
+    // reveal finishes, so the roster changes together with the lobby UI.
+    const changedMembers = new Set<string>(reconcileLobbyRoles(room));
+    for (const changed of rotateArtists(room)) changedMembers.add(changed);
+    emitRoleAssignments(roomId, room, changedMembers);
+    io.to(roomId).emit('round_reset', { phase: room.phase, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
+    emitRoomState(roomId, room);
+    emitRoundStatus(roomId, room);
+    emitLobbySnapshot(roomId, room);
 }
 
 type StartError = 'not_in_lobby' | 'need_artists' | 'need_judge';
@@ -696,7 +780,7 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     room.result = null;
     room.hasStarted = true;
     room.ratedRound = ratedRoundFor(room);
-    room.recorder = captureEnabled() ? new RoundRecorder() : null;
+    room.recorder = captureEnabled() ? new RoundRecorder(Date.now() + COUNTDOWN_MS) : null;
     room.votes.clear();
     room.drawingSnapshots = { left: null, right: null };
     room.aiScores = { left: null, right: null };
@@ -706,27 +790,81 @@ function startRound(roomId: string, room: RoomState): { ok: true } | { ok: false
     room.historyRight = [];
     room.indexLeft = -1;
     room.indexRight = -1;
-    room.roundEndsAt = Date.now() + ROUND_DURATION_MS;
-    io.to(roomId).emit('round_started', { endsAt: room.roundEndsAt, durationMs: ROUND_DURATION_MS, prompt: room.prompt, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
+    room.roundStartsAt = Date.now() + COUNTDOWN_MS;
+    room.roundEndsAt = room.roundStartsAt + ROUND_DURATION_MS;
+    io.to(roomId).emit('round_started', { startsAt: room.roundStartsAt, endsAt: room.roundEndsAt, durationMs: ROUND_DURATION_MS, prompt: room.prompt, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
     emitRoomState(roomId, room);
     room.tickTimer = setInterval(() => {
         if (room.phase !== 'drawing' || room.roundEndsAt === null) return;
         io.to(roomId).emit('round_timer', { endsAt: room.roundEndsAt, remainingMs: Math.max(0, room.roundEndsAt - Date.now()) });
     }, 1_000);
-    room.endTimer = setTimeout(() => {
-        clearRoundTimers(room);
-        // Anyone who joined while the artists drew is a judge and gets a vote.
-        if (aiJudgesAlone(room)) return beginScoring(roomId, room);
-        room.phase = 'voting';
-        room.roundEndsAt = Date.now() + VOTING_DURATION_MS;
-        io.to(roomId).emit('round_status', { phase: room.phase, endsAt: room.roundEndsAt, prompt: room.prompt, result: null, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
-        room.endTimer = setTimeout(() => beginScoring(roomId, room), VOTING_DURATION_MS);
-    }, ROUND_DURATION_MS);
+    room.endTimer = setTimeout(() => endDrawing(roomId, room), COUNTDOWN_MS + ROUND_DURATION_MS);
+    emitLobbySnapshot(roomId, room);
     return { ok: true };
 }
 
-function cancelRound(roomId: string, room: RoomState, reason: 'artist_disconnected' | 'artist_left', leaverId: string, emitSnapshot = true) {
+function endDrawing(roomId: string, room: RoomState) {
+    if (rooms.get(roomId) !== room || room.phase !== 'drawing') return;
+    clearRoundTimers(room);
+    room.drewForMs = Math.min(ROUND_DURATION_MS, Date.now() - room.roundStartsAt);
+    // Anyone who joined while the artists drew is a judge and gets a vote. A judge
+    // who has gone does not: nobody should watch an empty vote count down.
+    if (aiJudgeAvailable && eligibleVoters(room) === 0) return beginScoring(roomId, room);
+    room.phase = 'voting';
+    room.roundEndsAt = Date.now() + VOTING_DURATION_MS;
+    io.to(roomId).emit('round_status', { phase: room.phase, endsAt: room.roundEndsAt, prompt: room.prompt, result: null, roundNumber: room.roundNumber, scores: scoreSnapshot(room) });
+    room.endTimer = setTimeout(() => beginScoring(roomId, room), VOTING_DURATION_MS);
+}
+
+/** Nobody should wait out a vote that is already decided. */
+function settleVotes(roomId: string, room: RoomState) {
+    if (VOTE_SETTLE_MS <= 0 || room.phase !== 'voting' || room.settling || room.roundEndsAt === null) return;
+    const judges = connectedMembers(room).filter(([, member]) => member.role === 'judge');
+    const abandoned = !judges.length && aiJudgeAvailable;
+    if (!abandoned && (!judges.length || judges.some(([socketId]) => !room.votes.has(socketId)))) return;
+    const endsAt = Date.now() + VOTE_SETTLE_MS;
+    if (endsAt >= room.roundEndsAt) return;
+    room.settling = true;
+    room.roundEndsAt = endsAt;
+    clearTimeout(room.endTimer);
+    room.endTimer = setTimeout(() => beginScoring(roomId, room), VOTE_SETTLE_MS);
+    io.to(roomId).emit('voting_closing', { endsAt });
+}
+
+/**
+ * Someone walked out mid-drawing. If the other artist has drawn something, the
+ * round still ends properly for them: they win it, unrated. Returns false when
+ * there is nothing to show.
+ */
+function leaveWinner(roomId: string, room: RoomState, leaverId: string, leaverName: string): boolean {
+    const winnerEntry = [...room.members.values()].find((member) => (member.role === 'left' || member.role === 'right') && member.playerId !== leaverId);
+    const side = winnerEntry?.role as Vote | undefined;
+    if (!winnerEntry || !side || (side === 'left' ? room.indexLeft : room.indexRight) < 0) return false;
+    clearRoundTimers(room);
+    room.ratedRound = null;
+    room.recorder = null;
+    room.scoringActive = false;
+    room.phase = 'results';
+    room.votes.clear();
+    winnerEntry.score += 1;
+    room.lastRoundArtists = [winnerEntry.playerId, leaverId];
+    room.roundEndsAt = Date.now() + RESULT_DISPLAY_MS;
+    const winner = { playerId: winnerEntry.playerId, displayName: winnerEntry.displayName }, leaver = { playerId: leaverId, displayName: leaverName };
+    room.result = {
+        winner: side, leftVotes: 0, rightVotes: 0, displayUntil: room.roundEndsAt, roundNumber: room.roundNumber,
+        leftArtist: side === 'left' ? winner : leaver, rightArtist: side === 'right' ? winner : leaver,
+        scores: scoreSnapshot(room), judged: true, rated: false, leftBy: leaverName,
+    };
+    emitVoteStatus(roomId, room);
+    io.to(roomId).emit('round_ended', room.result);
+    emitLobbySnapshot(roomId, room);
+    room.endTimer = setTimeout(() => closeResults(roomId, room), RESULT_DISPLAY_MS);
+    return true;
+}
+
+function cancelRound(roomId: string, room: RoomState, reason: 'artist_disconnected' | 'artist_left', leaverId: string, leaverName: string, emitSnapshot = true) {
     if (room.phase !== 'drawing' && room.phase !== 'voting' && room.phase !== 'scoring') return;
+    if (room.phase === 'drawing' && leaveWinner(roomId, room, leaverId, leaverName)) return;
     // Live tallies show who is losing, so quitting after the drawings are done
     // counts as a loss. Leaving mid-drawing cancels the round without a rating.
     if (room.ratedRound && room.phase !== 'drawing') {
@@ -747,7 +885,7 @@ function cancelRound(roomId: string, room: RoomState, reason: 'artist_disconnect
     room.historyRight = [];
     room.indexLeft = -1;
     room.indexRight = -1;
-    io.to(roomId).emit('round_cancelled', { reason, phase: room.phase });
+    io.to(roomId).emit('round_cancelled', { reason, phase: room.phase, name: leaverName });
     io.to(roomId).emit('round_reset', { phase: room.phase, reason });
     emitRoomState(roomId, room);
     emitRoundStatus(roomId, room);
@@ -775,7 +913,8 @@ function removeMember(roomId: string, socketId: string, reason: 'artist_left' | 
     room.votes.delete(socketId);
     socketRooms.delete(socketId);
     if (room.hostId === socketId) room.hostId = null;
-    if (member.role === 'left' || member.role === 'right') cancelRound(roomId, room, reason, member.playerId, false);
+    io.to(roomId).emit('member_left', { name: member.displayName });
+    if (member.role === 'left' || member.role === 'right') cancelRound(roomId, room, reason, member.playerId, member.displayName, false);
     transferHost(room);
     const changedMembers = reconcileLobbyRoles(room);
     emitRoleAssignments(roomId, room, changedMembers);
@@ -788,15 +927,27 @@ function removeMember(roomId: string, socketId: string, reason: 'artist_left' | 
     emitLobbySnapshot(roomId, room);
 }
 
-function handleDisconnect(roomId: string, socketId: string) {
+function handleDisconnect(roomId: string, socketId: string, final = false) {
     const room = rooms.get(roomId);
     const member = room?.members.get(socketId);
     if (!room || !member) return;
 
     const artist = member.role === 'left' || member.role === 'right';
+    if (artist && !final && ARTIST_HOLD_MS > 0 && (room.phase === 'drawing' || room.phase === 'voting' || room.phase === 'scoring')) {
+        // The seat, the drawing and the clock all stay. A refresh is not a forfeit.
+        const roundNumber = room.roundNumber;
+        setTimeout(() => {
+            // Reconnecting moves the member to a new socket, so this one is gone by then.
+            if (rooms.get(roomId) === room && room.members.has(socketId) && room.roundNumber === roundNumber) handleDisconnect(roomId, socketId, true);
+        }, ARTIST_HOLD_MS);
+        transferHost(room);
+        emitVoteStatus(roomId, room);
+        emitLobbySnapshot(roomId, room);
+        return;
+    }
     const vacatedRole = member.role;
     const changedMembers = new Set<string>();
-    if (artist) cancelRound(roomId, room, 'artist_disconnected', member.playerId, false);
+    if (artist) cancelRound(roomId, room, 'artist_disconnected', member.playerId, member.displayName, false);
     // In the lobby an offline artist seat may be filled immediately, but the
     // disconnected member stays in the room for the reconnect grace period.
     if (room.phase === 'lobby' && artist) {
@@ -812,6 +963,7 @@ function handleDisconnect(roomId: string, socketId: string) {
     emitRoleAssignments(roomId, room, changedMembers);
     emitVoteStatus(roomId, room);
     emitLobbySnapshot(roomId, room);
+    settleVotes(roomId, room);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -895,6 +1047,7 @@ async function admit(socket: Socket, roomId: string, displayName: string | null)
         rating: null,
     }); // Reserve before yielding to the adapter.
     room.rotationQueue.push(room.members.get(socket.id)!.playerId);
+    room.lively = true;
     if (!room.hostId) room.hostId = socket.id;
     socketRooms.set(socket.id, roomId);
     try {
@@ -943,6 +1096,7 @@ function emitAssignment(socket: Socket, roomId: string, role: RoomRole, room: Ro
     });
     socket.emit('round_status', {
         phase: room.phase,
+        startsAt: room.roundStartsAt,
         endsAt: room.roundEndsAt,
         hasStarted: room.hasStarted,
         prompt: room.prompt,
@@ -974,6 +1128,11 @@ io.on('connection', (socket) => {
             return;
         }
         await withAdmissionLock(async () => {
+            // Only a host may open a room. A mistyped code must not quietly make a new one.
+            if (payload?.mustExist === true && !rooms.has(cleanRoomId)) {
+                socket.emit('room_join_error', { code: 'room_not_found', roomId: cleanRoomId });
+                return;
+            }
             const result = await admit(socket, cleanRoomId, requestedDisplayName(socket, data));
             if (!result.ok) {
                 socket.emit('room_join_error', { code: result.code, roomId: cleanRoomId });
@@ -1009,6 +1168,16 @@ io.on('connection', (socket) => {
         await withAdmissionLock(() => {
             const room = rooms.get(cleanRoomId);
             const member = room?.members.get(socket.id);
+            // A result belongs to both artists, so neither can end it for the other.
+            if (room && member && room.phase === 'results') {
+                const artists = connectedMembers(room).filter(([, candidate]) => candidate.role !== 'judge').map(([, candidate]) => candidate.playerId);
+                if (member.role === 'judge') return;
+                room.onward.add(member.playerId);
+                if (!artists.every((playerId) => room.onward.has(playerId))) { emitLobbySnapshot(cleanRoomId, room); return; }
+                closeResults(cleanRoomId, room);
+                startRound(cleanRoomId, room);
+                return;
+            }
             if (!room || !member || room.hostId !== socket.id) {
                 socket.emit('round_start_error', { code: 'not_host' });
                 return;
@@ -1045,6 +1214,41 @@ io.on('connection', (socket) => {
         room.votes.set(socket.id, data.vote); // One current vote per judge; subsequent votes replace it.
         room.recorder?.vote(room.members.get(socket.id)!.playerId, data.vote);
         emitVoteStatus(cleanRoomId, room);
+        settleVotes(cleanRoomId, room);
+    });
+
+    socket.on('warming_up', (data: { on: boolean }) => {
+        if (!allowSocketEvent(socket, 'artist_done')) return;
+        const roomId = socketRooms.get(socket.id);
+        const room = roomId ? rooms.get(roomId) : undefined;
+        const member = room?.members.get(socket.id);
+        if (!roomId || !room || !member) return;
+        member.warmingUp = data?.on === true;
+        emitLobbySnapshot(roomId, room);
+    });
+
+    // "I'm done": when both artists have said so, nobody waits for the clock.
+    socket.on('artist_done', (data: { room: string; done: boolean }) => {
+        if (!allowSocketEvent(socket, 'artist_done')) return;
+        const roomId = sanitizeRoomId(data?.room);
+        const room = roomId ? rooms.get(roomId) : undefined;
+        const member = room?.members.get(socket.id);
+        if (!roomId || !room || !member || member.role === 'judge' || room.phase !== 'drawing' || Date.now() < room.roundStartsAt) return;
+        if (data.done === true) room.done.add(member.playerId); else room.done.delete(member.playerId);
+        const artists = [...room.members.values()].filter((candidate) => candidate.role !== 'judge');
+        const everyone = artists.length === 2 && artists.every((artist) => room.done.has(artist.playerId));
+        emitLobbySnapshot(roomId, room);
+        if (everyone) endDrawing(roomId, room);
+    });
+
+    // Judges can heckle while they wait. The words are fixed, so nothing needs moderating.
+    socket.on('react', (data: { room: string; side: Vote; word: number }) => {
+        if (!allowSocketEvent(socket, 'react')) return;
+        const roomId = sanitizeRoomId(data?.room);
+        const room = roomId ? rooms.get(roomId) : undefined;
+        if (!roomId || !room || room.members.get(socket.id)?.role !== 'judge' || (room.phase !== 'drawing' && room.phase !== 'voting')) return;
+        if ((data.side !== 'left' && data.side !== 'right') || !Number.isInteger(data.word) || data.word < 0 || data.word > 3) return;
+        io.to(roomId).emit('reaction', { side: data.side, word: data.word });
     });
 
     socket.on('draw', (data: { room: string; drawStroke: Stroke; side: 'left' | 'right' }) => {
@@ -1064,7 +1268,7 @@ io.on('connection', (socket) => {
 
         const roomState = rooms.get(cleanRoomId);
         if (!roomState) return;
-        if (roomState.phase !== 'drawing' || roomState.roundEndsAt === null || Date.now() >= roomState.roundEndsAt) return;
+        if (roomState.phase !== 'drawing' || roomState.roundEndsAt === null || Date.now() >= roomState.roundEndsAt || Date.now() < roomState.roundStartsAt) return;
         const role = roomState.members.get(socket.id)?.role;
         if (role !== data.side) return;
 
@@ -1158,7 +1362,7 @@ io.on('connection', (socket) => {
         if (!cleanRoomId) return;
         const roomState = rooms.get(cleanRoomId);
         if (!roomState) return;
-        if (roomState.phase !== 'drawing' || roomState.roundEndsAt === null || Date.now() >= roomState.roundEndsAt) return;
+        if (roomState.phase !== 'drawing' || roomState.roundEndsAt === null || Date.now() >= roomState.roundEndsAt || Date.now() < roomState.roundStartsAt) return;
 
         const side = roomState.members.get(socket.id)?.role;
         if (side !== 'left' && side !== 'right') return;
@@ -1189,7 +1393,7 @@ io.on('connection', (socket) => {
         if (!cleanRoomId) return;
         const roomState = rooms.get(cleanRoomId);
         if (!roomState) return;
-        if (roomState.phase !== 'drawing' || roomState.roundEndsAt === null || Date.now() >= roomState.roundEndsAt) return;
+        if (roomState.phase !== 'drawing' || roomState.roundEndsAt === null || Date.now() >= roomState.roundEndsAt || Date.now() < roomState.roundStartsAt) return;
 
         const side = roomState.members.get(socket.id)?.role;
         if (side !== 'left' && side !== 'right') return;
@@ -1334,6 +1538,14 @@ router.get('/api/stats', async (_req, res) => {
     res.json(await getStats());
 });
 
+/** Lets an invite say who sent it, before the guest has joined. */
+router.get('/api/rooms/:id', (req, res) => {
+    const roomId = sanitizeRoomId(req.params.id);
+    const room = roomId ? rooms.get(roomId) : undefined;
+    if (!room) return res.status(404).json({ ok: false, error: 'not found' });
+    return res.json({ host: (room.hostId ? room.members.get(room.hostId)?.displayName : null) ?? null, people: room.members.size });
+});
+
 router.get('/api/leaderboard', async (_req, res) => {
     res.json({ players: await getLeaderboard() });
 });
@@ -1416,6 +1628,7 @@ app.use((err: unknown, req: express.Request, res: express.Response, _next: expre
     try {
         await initDb();
         await initReelsDb();
+        await initDuelsDb();
         server.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
             console.log(staticFrontendEnabled
