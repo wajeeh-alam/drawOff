@@ -1,8 +1,6 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-// Type-only, so it erases at compile time and creates no import cycle.
-import type { ScoreResult } from './scoring.js';
 
 /**
  * Lightweight security / audit logger.
@@ -65,13 +63,12 @@ export function logSecurityEvent(evt: SecurityEvent): void {
 
 export interface ScoringDebugEvent {
     roomId: string;
-    /** Omitted when the caller has no side context. */
-    side?: 'left' | 'right' | undefined;
     promptText: string;
     /** Request metadata only (e.g. model, image size/format) - never the full base64 image. */
     requestPayloadSummary: Record<string, unknown>;
     rawResponse: string | null;
-    parsedResult: ScoreResult;
+    /** The marks as they will be used, or null when the answer was unusable. */
+    parsedResult: unknown;
 }
 
 /**
@@ -88,7 +85,6 @@ export function logScoringDebug(evt: ScoringDebugEvent): void {
     const record = {
         ts: new Date().toISOString(),
         roomId: evt.roomId,
-        side: evt.side,
         promptText: evt.promptText,
         requestPayloadSummary: evt.requestPayloadSummary,
         rawResponse: evt.rawResponse,

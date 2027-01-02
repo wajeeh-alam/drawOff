@@ -8,9 +8,9 @@ import type { Duel } from '../solo/words';
 import { cleanName, isValidName, saveName } from '../utils/playerName';
 import { play } from '../utils/sound';
 import { useReveal } from '../utils/useReveal';
+import { AiVerdict } from './aiVerdict';
 import { DuelBoards } from './duelBoards';
 import { GameBar } from './gameBar';
-import { ScoreCount } from './scoreCount';
 
 const REVEAL_MS = 4_200;
 interface Props { duel: Duel; /** Straight from the round, so the result is still a surprise. */ fresh?: boolean; unsigned?: boolean; notice?: string; onLeave: (event: MouseEvent) => void; onAgain: (slug: string) => void }
@@ -64,7 +64,7 @@ export function DuelResult({ duel: first, fresh = false, unsigned = false, notic
                     {problem && <p className="is-error" role="alert">{problem}</p>}
                 </form>}
             <DuelBoards duel={duel} at={fresh ? Math.min(1, revealed / .55) : undefined} winner={winner} heading={side => <><h2>{duel[side].name}{side === 'left' && <small>You</small>}</h2>{over && votes > 0 && <b className="board-votes">{people[side]}<small>{people[side] === 1 ? 'vote' : 'votes'}</small></b>}</>}>
-                {side => ai && <div className="board-verdict"><p><ScoreCount value={ai[side]} at={Math.max(0, (revealed - .55) / .45)} /><span>AI score</span></p><p>{over && ((side === 'left' ? ai.leftReason : ai.rightReason) ?? '')}</p></div>}
+                {side => ai && <div className="board-verdict"><AiVerdict score={ai[side]} at={Math.max(0, (revealed - .55) / .45)} over={over} comment={side === 'left' ? ai.leftReason : ai.rightReason} marks={side === 'left' ? ai.leftMarks : ai.rightMarks} /></div>}
             </DuelBoards>
         </main>
     );

@@ -14,7 +14,7 @@ import { findWord, SOLO_ROUND_MS, SOLO_WORDS, wordOfTheDay, type Duel, type Ghos
 import { db } from './db.js';
 import { logSecurityEvent } from './logger.js';
 import { hashPlayerKey } from './rating.js';
-import { aiJudgeAvailable, scoreDrawing, validateImage } from './scoring.js';
+import { aiJudgeAvailable, judgeDrawings, validateImage } from './scoring.js';
 import { sanitizeDisplayName, sanitizeStroke } from './security.js';
 
 type Side = 'left' | 'right';
@@ -104,7 +104,7 @@ async function loadDuel(id: string, voter: string | null): Promise<Duel | null> 
 }
 
 const spent = { day: 0, calls: 0 };
-/** Each verdict costs two model calls, so a day has a fixed budget. */
+/** The free model allowance is shared with live rounds, so a day has a fixed budget. */
 async function askAi(word: string, duelId: string, images: unknown): Promise<Duel['ai']> {
     if (!aiJudgeAvailable || typeof images !== 'object' || images === null) return null;
     const { left, right } = images as Record<string, unknown>;
@@ -113,11 +113,10 @@ async function askAi(word: string, duelId: string, images: unknown): Promise<Due
     if (spent.day !== day) Object.assign(spent, { day, calls: 0 });
     if (spent.calls >= AI_DAILY_LIMIT) return null;
     spent.calls += 1;
-    const [a, b] = await Promise.all(([['left', left], ['right', right]] as const).map(([side, drawingBase64]) =>
-        scoreDrawing({ promptText: word, drawingBase64, playerId: `solo:${duelId}:${side}`, roomId: `solo:${duelId}`, side })));
+    const { left: a, right: b } = await judgeDrawings({ promptText: word, images: { left, right }, roomId: `solo:${duelId}` });
     // As in live rounds, a failed request says nothing about a drawing.
     if (!a || !b || a.error || b.error) return null;
-    return { left: a.score, right: b.score, leftReason: a.reasoning, rightReason: b.reasoning };
+    return { left: a.score, right: b.score, leftReason: a.reasoning, rightReason: b.reasoning, leftMarks: a.marks, rightMarks: b.marks };
 }
 
 /** "You" means the reader, so it can never be somebody's name. */

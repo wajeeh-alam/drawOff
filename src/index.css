@@ -170,6 +170,11 @@ button { cursor: pointer; }
 .board-verdict { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; padding-top: 16px; font-size: 16px; line-height: 1.4; }
 .board-verdict strong { display: block; font-size: 44px; font-weight: 800; line-height: .9; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
 .board-verdict p:first-child span { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.verdict-words { display: grid; gap: 8px; align-content: start; }
+.marks { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; font-size: 14px; font-weight: 600; }
+.marks div { display: flex; gap: 6px; }
+.marks dt { text-transform: capitalize; }
+.marks dd { margin: 0; font-weight: 800; font-variant-numeric: tabular-nums; }
 .rating-change { grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
 .board-verdict .rating-change strong { display: inline; font-size: inherit; line-height: inherit; letter-spacing: 0; }
 .rating-change span { margin-left: 6px; font-weight: 800; }

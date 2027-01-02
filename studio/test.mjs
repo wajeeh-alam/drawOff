@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { SideReplay, sideSteps, tallyAt } from './lib/replay.mjs';
 import { ReelPainter, renderCover, renderVideo } from './lib/render.mjs';
 import { listTracks, mixMusic, pickTrack } from './lib/music.mjs';
+import { shortComment, tellStory } from './lib/story.mjs';
 import { heuristicRank } from './lib/rank.mjs';
 import { sampleCapture } from './lib/sample.mjs';
 
@@ -56,6 +57,20 @@ const dot = (x) => ({ type: 'brush', colour: '#000', width: 4, points: [{ x, y: 
   assert.equal(pickTrack(['b.mp3', 'a.mp3'], { 'a.mp3': 2 }), 'b.mp3');
   const rank = heuristicRank(sampleCapture());
   assert.ok(rank.score > 50 && rank.score <= 100, `sample round ranks well (${rank.score})`);
+}
+
+// The words follow from the result.
+{
+  const names = { left: 'Nova', right: 'Pip' };
+  const tell = (result) => tellStory({ result: { leftScore: 81, rightScore: 73, leftVotes: 1, rightVotes: 2, winner: 'right', ...result } }, names);
+  assert.deepEqual(tell({}), { hook: 'The AI got this one wrong.', ai: 'The AI picks Nova.', people: 'People pick Pip.', end: ['AI overruled.', 'Pip wins!'] });
+  assert.deepEqual(tell({ leftVotes: 2, rightVotes: 1, winner: 'left' }).end, ['Nova wins!']);
+  assert.deepEqual(tell({ leftVotes: 1, rightVotes: 1, winner: 'left' }).end, ['The AI decides.', 'Nova wins!']);
+  assert.equal(tell({ leftVotes: 0, rightVotes: 0, winner: 'left', rightScore: 13 }).hook, 'One of these got 13 out of 100.');
+  assert.equal(tell({ leftVotes: 0, rightVotes: 0, winner: 'left' }).people, null);
+  assert.equal(tell({ leftScore: null, rightScore: null }).ai, null);
+  assert.equal(shortComment('Neat sails. The prompt asked for a boat and this delivers.'), 'Neat sails.');
+  assert.equal(shortComment(null), '');
 }
 
 // Painting must go forwards in time.

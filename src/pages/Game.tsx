@@ -7,7 +7,7 @@ import { Crown } from '../components/crown';
 import { DrawingTools } from '../components/drawingTools';
 import type { Brush } from '../types/canvas.types';
 import { LeaveSheet } from '../components/leaveSheet';
-import { ScoreCount } from '../components/scoreCount';
+import { AiVerdict } from '../components/aiVerdict';
 import { GameBar } from '../components/gameBar';
 import { SoundSwitch } from '../components/soundSwitch';
 import { SplitPage } from '../components/splitPage';
@@ -15,6 +15,7 @@ import { decide, explain } from '../solo/verdict';
 import { shareCard } from '../solo/card';
 import { asTimed } from '../solo/paint';
 import { nextWord } from '../solo/api';
+import type { Marks } from '../solo/words';
 import type { Stroke } from '../types/canvas.types';
 import { canvasPoint, redrawCanvas } from '../utils/canvasUtils';
 import { getPlayerKey } from '../utils/playerKey';
@@ -31,7 +32,7 @@ type Phase = 'lobby' | 'drawing' | 'voting' | 'scoring' | 'results';
 type ScoreEntry = { playerId: string; displayName: string; score: number };
 type RatingChange = { playerId: string; displayName: string; before: number; rating: number; delta: number };
 type ResultArtist = { playerId: string; displayName: string };
-type Result = { winner: Side | 'tie'; leftVotes: number; rightVotes: number; displayUntil?: number; roundNumber?: number; leftArtist?: ResultArtist | null; rightArtist?: ResultArtist | null; scores?: ScoreEntry[]; leftScore?: number; rightScore?: number; leftReasoning?: string | null; rightReasoning?: string | null; aiError?: string | null; rated?: boolean; judged?: boolean; leftBy?: string; blank?: boolean; ratings?: RatingChange[] };
+type Result = { winner: Side | 'tie'; leftVotes: number; rightVotes: number; displayUntil?: number; roundNumber?: number; leftArtist?: ResultArtist | null; rightArtist?: ResultArtist | null; scores?: ScoreEntry[]; leftScore?: number; rightScore?: number; leftReasoning?: string | null; rightReasoning?: string | null; leftMarks?: Marks | null; rightMarks?: Marks | null; aiError?: string | null; rated?: boolean; judged?: boolean; leftBy?: string; blank?: boolean; ratings?: RatingChange[] };
 type Status = { phase: Phase; startsAt?: number; endsAt: number | null; prompt: string | null; result: Result | null; vote?: Side | null; roundNumber?: number; scores?: ScoreEntry[] };
 type History = { history: Stroke[]; index: number };
 type Preview = { stroke: Stroke; strokeId: string | null };
@@ -469,7 +470,7 @@ export default function Game() {
       {role === 'judge' && status.phase === 'drawing' && drawingOpen && <div className="reactions" role="group" aria-label={`Tell ${nameFor(side)} what you think`}>{REACTIONS.map((word, index) => <button key={word} type="button" onClick={() => socket.current?.emit('react', { room: roomRef.current, side, word: index })}>{word}</button>)}</div>}
       {role === 'judge' && status.phase === 'voting' && <button className="btn btn-vote" disabled={!connected || seconds === 0} aria-pressed={vote === side} onClick={() => castVote(side)}>{vote === side ? 'Your pick' : `Vote for ${nameFor(side)}`}</button>}
       {status.phase === 'results' && (aiReasoningFor(side) || status.result?.rated) && <div className="board-verdict">
-        {aiReasoningFor(side) && <><p><ScoreCount value={aiScoreFor(side) ?? 0} at={Math.max(0, (revealed - .72) / .28)} /><span>AI score</span></p><p>{over && aiReasoningFor(side)}</p></>}
+        {aiReasoningFor(side) && <AiVerdict score={aiScoreFor(side) ?? 0} at={Math.max(0, (revealed - .72) / .28)} over={over} comment={aiReasoningFor(side)} marks={status.result?.[side === 'left' ? 'leftMarks' : 'rightMarks']} />}
         {status.result?.rated && over && <p className="rating-change">{(change => change ? <>Rating {change.before} → <strong>{change.rating}</strong></> : 'Updating rating…')(ratingFor(side))}</p>}
       </div>}
     </article>)}</section>
