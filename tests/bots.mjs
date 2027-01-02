@@ -1,5 +1,6 @@
 // Bots that play private (unrated) rounds against each other on a running server:
 //   node tests/bots.mjs <url> [rooms] [rounds]
+// NO_AI=1 withholds the drawings, which loads the server without spending AI requests.
 // Every third room also gets two judges. Nothing touches ratings or the leaderboard.
 import { deflateSync, crc32 } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -57,7 +58,7 @@ async function bot(room, index, log) {
     if (status.phase !== 'voting') { voted = 0; return; }
     if (me.role === 'judge' && !voted++) setTimeout(() => socket.emit('cast_vote', { room, vote: Math.random() < .5 ? 'left' : 'right' }), random(500, 4_000));
   });
-  socket.on('request_drawings', () => { if (me.role !== 'judge') socket.emit('submit_drawing', { room, side: me.role, imageBase64: png(me.art) }); });
+  socket.on('request_drawings', () => { if (me.role !== 'judge' && !process.env.NO_AI) socket.emit('submit_drawing', { room, side: me.role, imageBase64: png(me.art) }); });
   const ready = new Promise((resolve, reject) => { socket.once('room_assigned', resolve); setTimeout(() => reject(new Error('never seated')), 20_000).unref(); });
   socket.on('connect', () => socket.emit('join_room', { roomId: room, displayName: `Bot ${room.slice(-4)}${'ABCD'[index]}` }));
   await ready;
@@ -85,6 +86,6 @@ async function playRoom(number) {
 const logs = await Promise.all(Array.from({ length: Number(rooms) }, (_, i) => delay(i * 150).then(() => playRoom(i))));
 for (const { room, results, errors } of logs) console.log(room.slice(-3), results.map(r => `${r.winner} votes ${r.votes} ai ${r.ai} ${r.seconds}s`).join(' | '), errors.length ? `ERRORS ${errors.join('; ')}` : '');
 const finished = logs.flatMap(log => log.results), sorted = lag.sort((a, b) => a - b);
-const failed = logs.some(log => log.errors.length), noAi = finished.filter(r => !/^\d+-\d+$/.test(r.ai)).length;
+const failed = logs.some(log => log.errors.length), noAi = process.env.NO_AI ? 0 : finished.filter(r => !/^\d+-\d+$/.test(r.ai)).length;
 console.log(`${finished.length}/${Number(rooms) * Number(rounds)} rounds finished, ${noAi} without an AI verdict, stroke round trip ${Math.round(sorted[Math.floor(sorted.length / 2)] ?? 0)} ms typical, ${Math.round(sorted[Math.floor(sorted.length * .95)] ?? 0)} ms slow`);
 process.exit(failed || noAi || finished.length < Number(rooms) * Number(rounds) ? 1 : 0);
