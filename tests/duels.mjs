@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const port = 24000 + (process.pid % 1000);
 const server = spawn(process.execPath, ['--loader', 'ts-node/esm', 'index.ts'], {
   cwd: new URL('../server/', import.meta.url),
-  env: { ...process.env, PORT: String(port), NODE_ENV: 'test', TURSO_DATABASE_URL: 'file::memory:', TURSO_AUTH_TOKEN: '', GEMINI_API_KEY: '' },
+  env: { ...process.env, PORT: String(port), NODE_ENV: 'test', TURSO_DATABASE_URL: 'file::memory:', TURSO_AUTH_TOKEN: '', GEMINI_API_KEY: '', RAILWAY_ENVIRONMENT_NAME: 'test' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let logs = '';
@@ -72,6 +72,10 @@ try {
   assert.equal((await call('', '9', once)).status, 201);
   assert.equal((await call('', '9', once)).data.id, once.id);
   assert.equal((await call('/mine', '9')).data.duels.length, 1);
+
+  // Visitors behind the same CDN node are counted apart, by the address the edge reports.
+  const left = async client => Number((await fetch(`http://localhost:${port}/api/duels/next`, { headers: { 'x-forwarded-for': '79.127.200.33', 'x-real-ip': client } })).headers.get('ratelimit-remaining'));
+  assert.deepEqual([await left('203.0.113.1'), await left('203.0.113.1'), await left('203.0.113.2')], [119, 118, 119]);
 
   console.log('PASS: ghost opponents, saved duels, validation, one vote each, reports, private keys');
 } finally { server.kill('SIGTERM'); }

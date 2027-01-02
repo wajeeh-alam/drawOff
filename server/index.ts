@@ -1,5 +1,6 @@
 import express from 'express';
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +42,16 @@ const app = express();
 // Trust the first proxy hop so rate limiting keys off the real client IP
 // when running behind a reverse proxy / load balancer.
 app.set('trust proxy', 1);
+
+// Railway puts a CDN in front of its own proxy, so the last forwarded hop is a
+// CDN node that many visitors share. Its edge names the real client instead.
+if (process.env.RAILWAY_ENVIRONMENT_NAME) {
+    app.use((req, _res, next) => {
+        const client = req.get('x-real-ip')?.trim();
+        if (client && isIP(client)) req.headers['x-forwarded-for'] = client;
+        next();
+    });
+}
 
 // Security headers (CSP, HSTS, no-sniff, frameguard, etc.).
 app.use(helmet());
