@@ -25,11 +25,12 @@ function png(answer) {
 const gemini = createServer(async (request, response) => {
   let body = '';
   for await (const part of request) body += part;
-  const image = JSON.parse(body).contents[0].parts[0].inlineData.data;
-  const answer = /<(\w+)>/.exec(Buffer.from(image, 'base64').toString('latin1'))[1];
+  // Drawings come in order, each after a line that names it.
+  const parts = JSON.parse(body).contents[0].parts;
+  const answers = parts.flatMap((part, i) => part.inlineData ? [[/Drawing (\w)/.exec(parts[i - 1].text)[1].toLowerCase(), /<(\w+)>/.exec(Buffer.from(part.inlineData.data, 'base64').toString('latin1'))[1]]] : []);
   response.setHeader('content-type', 'application/json');
-  if (answer === 'fail') { response.statusCode = 400; response.end('{"error":{"code":400,"message":"stub failure"}}'); return; }
-  response.end(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: JSON.stringify({ score: Number(answer), reasoning: 'Stub.' }) }] } }] }));
+  if (answers.some(([, answer]) => answer === 'fail')) { response.statusCode = 400; response.end('{"error":{"code":400,"message":"stub failure"}}'); return; }
+  response.end(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: JSON.stringify(Object.fromEntries(answers.map(([letter, answer]) => [letter, { shows: 'a stub', likeness: answer / 10, craft: answer / 10, spark: answer / 10, comment: 'Stub.' }]))) }] } }] }));
 });
 await new Promise(resolve => gemini.listen(0, resolve));
 

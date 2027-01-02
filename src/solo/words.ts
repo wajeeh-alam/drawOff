@@ -32,6 +32,8 @@ export interface TimedStroke {
 }
 /** `strokes` is null for a house artist: the browser draws those itself. */
 export interface GhostDrawing { id: string; name: string; house: boolean; strokes: TimedStroke[] | null }
+/** The AI judge's marks, 0 to 10: does it read as the prompt, is it well drawn, is it fun. */
+export interface Marks { likeness: number; craft: number; spark: number }
 export interface Duel {
     id: string;
     slug: string;
@@ -41,7 +43,8 @@ export interface Duel {
     leftVotes: number;
     rightVotes: number;
     /** The AI's verdict, when it could compare both drawings. */
-    ai: { left: number; right: number; leftReason: string | null; rightReason: string | null } | null;
+    /** Duels judged before marks existed don't have them. */
+    ai: { left: number; right: number; leftReason: string | null; rightReason: string | null; leftMarks?: Marks | null; rightMarks?: Marks | null } | null;
     /** What this visitor picked, once they have. */
     vote?: 'left' | 'right' | null;
 }

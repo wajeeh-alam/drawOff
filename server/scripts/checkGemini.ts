@@ -11,19 +11,9 @@
 
 import process from 'node:process';
 import { GoogleGenAI, Type, type GenerateContentConfig } from '@google/genai';
+import { SCORING_MODELS, SYSTEM_PROMPT } from '../scoring.js';
 
 const DIAGNOSTIC_TIMEOUT_MS = 30_000;
-
-/** Mirrors the system prompt in server/scoring.ts. */
-const SYSTEM_PROMPT = [
-    'You are a strict judge for a drawing game. You will be shown one player\'s',
-    'drawing and the prompt they were asked to draw. Judge how well the drawing',
-    'matches the prompt on: recognizability, relevance to the prompt, and',
-    'effort/completeness. Respond with STRICT JSON only, no markdown fences, no',
-    'extra prose:',
-    '',
-    '{"score": <integer 0-100>, "reasoning": "<under 50 words>"}',
-].join('\n');
 
 /**
  * A tiny opaque PNG (8x8, two-colour palette) used as the image part. The live
@@ -95,7 +85,7 @@ const STRUCTURED_OUTPUT = {
 
 function buildConfig(variant: VariantName, abortSignal: AbortSignal): GenerateContentConfig | undefined {
     switch (variant) {
-        // Exactly what server/scoring.ts sends today.
+        // The judge's own prompt with a smaller schema than server/scoring.ts uses.
         case 'current':
             return {
                 abortSignal,
@@ -175,7 +165,7 @@ async function main(): Promise<void> {
     console.log(`GEMINI_API_KEY: present, length=${apiKey.length}, starts with "${apiKey.slice(0, 4)}"`);
 
     const genai = new GoogleGenAI({ apiKey });
-    const scoringModel = process.env.SCORING_MODEL ?? 'gemini-3.5-flash-lite';
+    const scoringModel = SCORING_MODELS[0]!;
 
     section('2. Models visible to this credential');
     const modelIds: string[] = [];
@@ -195,7 +185,7 @@ async function main(): Promise<void> {
     }
 
     section('3. Configured scoring model');
-    console.log(`SCORING_MODEL (env or default): ${scoringModel}`);
+    console.log(`Order: ${SCORING_MODELS.join(', ')}`);
     if (modelIds.length === 0) {
         console.log('Result: could not verify - the model list is unavailable.');
     } else if (modelIds.includes(scoringModel)) {

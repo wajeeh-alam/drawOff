@@ -22,7 +22,8 @@ const SYSTEM = [
   'Set "flag" to true if either drawing or name looks sexual, hateful, or otherwise unsafe to',
   'post, and explain it in the reason. A human reviews every clip; you only set the order.',
   '',
-  'Also suggest an on-screen hook of at most 8 words and a post caption of at most 150',
+  'Also suggest an on-screen hook of at most 6 words that makes people want to know who won,',
+  'without giving it away, and a post caption of at most 150',
   'characters that ends with 3 to 5 relevant hashtags.',
 ].join('\n');
 

@@ -12,6 +12,7 @@
 
 import { timingSafeEqual } from 'node:crypto';
 import type { Stroke } from '../src/types/canvas.types.js';
+import type { Marks } from '../src/solo/words.js';
 import { db } from './db.js';
 
 type Side = 'left' | 'right';
@@ -51,6 +52,9 @@ export interface RoundCapture {
         rightScore: number | null;
         leftReasoning: string | null;
         rightReasoning: string | null;
+        /** Missing in rounds from before the judge gave marks. */
+        leftMarks?: Marks | null;
+        rightMarks?: Marks | null;
     };
 }
 

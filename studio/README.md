@@ -2,7 +2,7 @@
 
 Turns real drawOff rounds into vertical reels (1080×1920, about 20 seconds) for TikTok, Instagram Reels, and YouTube Shorts. It runs on your Mac and posts nothing anywhere: you review every reel, and approved ones land in `studio/out/`.
 
-Each reel shows the prompt, both drawings as a sped-up timelapse, the judges' live vote, the AI judge's scores and comments, the winner, and a "Could you beat them?" link to the game.
+Each reel opens on both finished drawings with a one-line hook, rewinds, and replays them as a timelapse. Then the AI judge picks, people vote, and the winner's colour takes the screen. When people disagree with the AI, that is the story: "The AI got this one wrong." … "AI overruled." It ends on the link to the game. Nothing is ever written over a drawing.
 
 ## Set up
 
@@ -36,7 +36,7 @@ Only use music you have the rights to post. For TikTok and Instagram, a trending
 The **To review** list is ordered by rank: Gemini looks at both finished drawings and the result and guesses how watchable the clip is. It only sets the order. It can also flag a drawing or name that looks unsafe to post (⚑), but moderation is yours.
 
 - **Approve (A)** copies the final video to `studio/out/` with a dated file name. **Reject (X)** hides it. ↑/↓ or J/K move through the list; Space plays.
-- **Hook text** adds a line to the intro. Gemini suggests one; **Use Gemini's hook** fills it in. **Show player names** off replaces names with "Artist 1/2". Both need **Re-render** (about 10 seconds).
+- **Hook text** is the line on the first frame. Left empty, it is written from the result (`lib/story.mjs`). Gemini suggests another; **Use Gemini's hook** fills it in. **Show player names** off replaces names with "Artist 1/2". Both need **Re-render** (about 10 seconds).
 - **Caption** is Gemini's suggestion. Edit it, then copy it.
 - Tick **TikTok / YouTube Shorts / Instagram Reels** as you post; fully posted reels move to the **Posted** tab.
 

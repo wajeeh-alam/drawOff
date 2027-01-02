@@ -1,6 +1,6 @@
 # drawOff
 
-A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. The AI is one vote; if that only makes it a tie, the judges' choice stands. It decides when judges are split or nobody votes. Results show for 16 seconds, or until the host starts the next round. A host starts once both artists are connected. With `GEMINI_API_KEY` set, two players are enough: the AI judges alone and the voting phase is skipped. Without it, at least one human judge is needed.
+A small multiplayer drawing game: two artists get the same prompt, draw for 60 seconds, then judges have 15 seconds to vote. Live human tallies and an optional Gemini vision judge determine the winner. The AI is one vote; if that only makes it a tie, the judges' choice stands. It decides when judges are split or nobody votes. It marks likeness, craft and spark from 0 to 10 and compares both drawings in one request. When a model's free allowance runs out, the next small model takes over, so about 60 rounds a minute cost nothing. Results show for 16 seconds, or until the host starts the next round. A host starts once both artists are connected. With `GEMINI_API_KEY` set, two players are enough: the AI judges alone and the voting phase is skipped. Without it, at least one human judge is needed.
 
 ## Run locally
 
@@ -33,7 +33,7 @@ While artists draw, peers receive throttled, bounded delta previews. Previews ar
 `/solo` is a round for one person: today's word, 60 seconds, and a recorded opponent drawing next to you stroke by stroke. The finished pair is a duel with its own link (`/d/<id>`). Whoever opens it can vote, or draw against that recording. `/judge` deals out duels one after another.
 
 - Opponents are recent drawings of the same word by other visitors, or the house artists Nova and Pip, who have drawn every word in `src/solo/words.ts` (`src/solo/house.ts`).
-- With `GEMINI_API_KEY` set, the AI scores both drawings at once. That costs two model calls per duel, capped at `SOLO_AI_DAILY_LIMIT` duels a day (default 500). Without it, people's votes decide.
+- With `GEMINI_API_KEY` set, the AI scores both drawings at once. That costs one model request per duel, capped at `SOLO_AI_DAILY_LIMIT` duels a day (default 500). Without it, people's votes decide.
 - Drawings are public and unmoderated. Two reports from different visitors hide one everywhere; set `hidden = 1` in `solo_drawings` to remove one by hand. The newest 2,000 duels are kept.
 - Players without a name get one ("Bold Ferret") and can sign properly on the result. A returning visitor sees new votes, and how often their ghost was fought and won while they were away.
 - Ghost duels never change ratings.

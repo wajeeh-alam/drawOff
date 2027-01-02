@@ -15,7 +15,8 @@ import { adminEnabled, getChannels, isAdmin, recordRound, recordVisit } from './
 import { logSecurityEvent } from './logger.js';
 import { pickRoom, START_RATING, type Outcome } from './elo.js';
 import { getLeaderboard, getRating, hashPlayerKey, recordMatch, type RatedArtist, type RatingChange } from './rating.js';
-import { aiJudgeAvailable, scoreDrawing, validateImage, type ScoreResult } from './scoring.js';
+import type { Marks } from '../src/solo/words.js';
+import { aiJudgeAvailable, judgeDrawings, validateImage, type ScoreResult } from './scoring.js';
 import { duelsRouter, initDuelsDb } from './duels.js';
 import { RoundRecorder, captureEnabled, initReelsDb, listCaptures, reelsTokenMatches, saveCapture } from './reels.js';
 import {
@@ -155,6 +156,8 @@ const PROMPTS = [
  * Longer window for rounds only the AI can decide: it covers one timed-out
  * request plus its retry. The round still ends as soon as both scores arrive.
  */
+/** How long the first drawing waits for the second, so that one request can compare them. */
+const JUDGE_WAIT_MS = 2_500;
 const AI_ONLY_SCORING_WINDOW_MS = durationFromEnv('AI_ONLY_SCORING_WINDOW_MS', 24_000);
 const VOTING_DURATION_MS = durationFromEnv('VOTING_DURATION_MS', process.env.NODE_ENV === 'test' ? 1000 : 15_000);
 const RECONNECT_MS = durationFromEnv('RECONNECT_MS', 60_000);
@@ -196,6 +199,7 @@ interface RoomState {
         scores?: Array<{ playerId: string; displayName: string; score: number }>;
         leftScore?: number; rightScore?: number;
         leftReasoning?: string | null; rightReasoning?: string | null;
+        leftMarks?: Marks | null; rightMarks?: Marks | null;
         aiError?: string | null;
         rated?: boolean;
         /** False when nobody voted and the AI could not compare the drawings. */
@@ -247,6 +251,9 @@ interface RoomState {
     endTimer: NodeJS.Timeout | undefined;
     tickTimer: NodeJS.Timeout | undefined;
     scoringTimer: NodeJS.Timeout | undefined;
+    judgeTimer: NodeJS.Timeout | undefined;
+    /** The round the AI has already been asked about. */
+    judgedRound: number;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -313,6 +320,8 @@ function createRoom(roomId: string | undefined = undefined, source: RoomSource =
         endTimer: undefined,
         tickTimer: undefined,
         scoringTimer: undefined,
+        judgeTimer: undefined,
+        judgedRound: 0,
     };
     rooms.set(finalRoomId, room);
     return [finalRoomId, room];
@@ -485,6 +494,7 @@ function clearRoundTimers(room: RoomState) {
     if (room.endTimer) clearTimeout(room.endTimer);
     if (room.tickTimer) clearInterval(room.tickTimer);
     if (room.scoringTimer) clearTimeout(room.scoringTimer);
+    if (room.judgeTimer) clearTimeout(room.judgeTimer);
     clearTimeout(room.autoStartTimer);
     room.autoStartAt = null;
     room.settling = false;
@@ -493,6 +503,7 @@ function clearRoundTimers(room: RoomState) {
     room.endTimer = undefined;
     room.tickTimer = undefined;
     room.scoringTimer = undefined;
+    room.judgeTimer = undefined;
 }
 
 function emitRoomState(roomId: string, room: RoomState) {
@@ -607,17 +618,17 @@ function describeAiError(room: RoomState): string | null {
     return failures.length ? failures.join(', ') : null;
 }
 
-async function scoreSide(roomId: string, room: RoomState, side: Vote, imageBase64: string) {
-    const result = await scoreDrawing({
-        promptText: room.prompt ?? '',
-        drawingBase64: imageBase64,
-        playerId: `${roomId}:${side}`,
-        roomId,
-        side,
-    });
-    if (rooms.get(roomId) !== room || !room.scoringActive) return;
-    room.aiScores[side] = result;
-    if (room.aiScores.left && room.aiScores.right) finishRound(roomId, room);
+/** Runs once per round: with both drawings, or with one if the other never arrives. */
+async function judgeRound(roomId: string, room: RoomState) {
+    if (room.judgeTimer) clearTimeout(room.judgeTimer);
+    room.judgeTimer = undefined;
+    const round = room.roundNumber;
+    if (room.judgedRound === round) return;
+    room.judgedRound = round;
+    const scores = await judgeDrawings({ promptText: room.prompt ?? '', images: { ...room.drawingSnapshots }, roomId });
+    if (rooms.get(roomId) !== room || !room.scoringActive || room.roundNumber !== round) return;
+    room.aiScores = scores;
+    finishRound(roomId, room);
 }
 
 /**
@@ -671,6 +682,8 @@ function captureRound(roomId: string, room: RoomState) {
             rightScore: room.aiScores.right && !room.aiScores.right.error ? room.aiScores.right.score : null,
             leftReasoning: result.leftReasoning ?? null,
             rightReasoning: result.rightReasoning ?? null,
+            leftMarks: result.leftMarks ?? null,
+            rightMarks: result.rightMarks ?? null,
         },
     }).catch((error: unknown) => {
         console.error(`Failed to save round capture for ${roomId}:`, error instanceof Error ? error.message : error);
@@ -726,6 +739,8 @@ function finishRound(roomId: string, room: RoomState) {
         rightScore,
         leftReasoning: room.aiScores.left?.reasoning ?? null,
         rightReasoning: room.aiScores.right?.reasoning ?? null,
+        leftMarks: room.aiScores.left?.marks ?? null,
+        rightMarks: room.aiScores.right?.marks ?? null,
         aiError: describeAiError(room),
         judged,
         rated: room.ratedRound !== null && judged && bothDrew,
@@ -1326,7 +1341,8 @@ io.on('connection', (socket) => {
             return;
         }
         room.drawingSnapshots[data.side] = imageBase64;
-        void scoreSide(roomId, room, data.side, imageBase64);
+        if (room.drawingSnapshots.left !== null && room.drawingSnapshots.right !== null) void judgeRound(roomId, room);
+        else room.judgeTimer = setTimeout(() => void judgeRound(roomId, room), JUDGE_WAIT_MS);
     });
 
     const relayPreview = (eventName: 'draw_preview' | 'draw_partial', data: unknown) => {
